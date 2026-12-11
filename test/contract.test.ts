@@ -28,7 +28,7 @@ import {
   pollLorebookResult,
   readFailureCopy,
 } from "../src/components/LorebookApp";
-import { resolveAppUrl } from "../src/lib/vana/app-url";
+import { previewOrigin, resolveAppUrl } from "../src/lib/vana/app-url";
 import {
   createRequestBinding,
   readRequestBinding,
@@ -46,7 +46,11 @@ import {
   LOREBOOK_QUICK_APP,
   LOREBOOK_SPOTIFY_APP,
 } from "../src/lib/vana/constants";
-import { readPresentScopes } from "../src/lib/vana/multi-scope-read";
+import {
+  readPresentScopes,
+  SCOPE_READ_CONCURRENCY,
+  SCOPE_READ_TIMEOUT_MS,
+} from "../src/lib/vana/multi-scope-read";
 import { mapClientError } from "../src/lib/vana/errors";
 import {
   createMemoryDeliveryStore,
@@ -780,6 +784,35 @@ test("derives a fixed return URL from APP_URL origin", () => {
   assert.throws(() => resolveAppUrl("javascript:alert(1)"), /HTTP or HTTPS/);
 });
 
+test("a preview returns to its own origin and keeps the registered app URL", () => {
+  const hosts = {
+    VERCEL_BRANCH_URL: "lorebook-git-branch.vercel.app",
+    VERCEL_URL: "lorebook-abc.vercel.app",
+  };
+  assert.equal(
+    previewOrigin({ ...hosts, VERCEL_ENV: "preview" }),
+    "https://lorebook-git-branch.vercel.app",
+  );
+  assert.equal(
+    previewOrigin({ VERCEL_ENV: "preview", VERCEL_URL: hosts.VERCEL_URL }),
+    "https://lorebook-abc.vercel.app",
+  );
+  for (const VERCEL_ENV of ["production", "development", undefined]) {
+    assert.equal(previewOrigin({ ...hosts, VERCEL_ENV }), undefined);
+  }
+  assert.deepEqual(resolveAppUrl(`${ORIGIN}/`, "https://lorebook-git-branch.vercel.app"), {
+    appUrl: `${ORIGIN}/`,
+    returnOrigin: "https://lorebook-git-branch.vercel.app",
+    returnUrl: "https://lorebook-git-branch.vercel.app/connect/return",
+  });
+});
+
+test("tells the person when Lorebook could not pay for a read", () => {
+  assert.equal(mapClientError(new PaymentRequiredError("unfunded")).kind, "payment_required");
+  assert.match(readFailureCopy("payment_required"), /couldn’t pay Vana/);
+  assert.notEqual(readFailureCopy("payment_required"), readFailureCopy(undefined));
+});
+
 test("keeps concurrent request bindings independent and rejects tampering", () => {
   const now = 1_000;
   const runtime = { env: "dev", network: "moksha" } as const;
@@ -855,7 +888,14 @@ const BUILDER = `0x${"a".repeat(40)}`;
 const DELIVERED_SNAPSHOT = {
   kind: "deep" as const,
   conversations: { totalConversations: 1, totalMessages: 2, themes: [], recentTitles: [] },
+  messages: null,
   memories: null,
+  customGpts: null,
+  customInstructions: null,
+  sharedConversations: null,
+  plan: null,
+  tenureMonths: null,
+  usage: null,
 };
 
 test("uses a one-time browser-bound foreground delivery capability", async () => {
@@ -1293,15 +1333,23 @@ test("each network asks for its own scope set, in one app definition per journey
   );
 });
 
-test("Moksha scopes are the SDK's own keys for the streams Web collects", () => {
-  // The streams behind Web's catalog entries: unity-surfaces origin/dev
-  // 2b701bba4, packages/app-core/src/platform/source-list.ts.
+test("Moksha scopes are the SDK's own keys for every stream Vana collects", () => {
+  // The connectors' `scopes`: vana-com/remote-scraping-service origin/main
+  // 380b0a28, connectors/spotify/spotify.json and connectors/chatgpt/chatgpt.json.
   assert.deepEqual(
     LOREBOOK_SPOTIFY_APP.scopes,
     pdppGrantsToScopes([
       {
         source_id: "https://registry.pdpp.dev/sources/spotify",
-        streams: ["playlists", "profile", "saved_tracks"],
+        streams: [
+          "profile",
+          "playlists",
+          "playlist_items",
+          "saved_tracks",
+          "recently_played_contexts",
+          "top_artists",
+          "top_tracks",
+        ],
       },
     ]),
   );
@@ -1310,7 +1358,17 @@ test("Moksha scopes are the SDK's own keys for the streams Web collects", () => 
     pdppGrantsToScopes([
       {
         source_id: "https://registry.pdpp.dev/sources/chatgpt",
-        streams: ["conversations", "memories"],
+        streams: [
+          "conversations",
+          "messages",
+          "memories",
+          "custom_gpts",
+          "custom_instructions",
+          "shared_conversations",
+          "account_plan",
+          "account_profile",
+          "usage_summary",
+        ],
       },
     ]),
   );
@@ -1378,9 +1436,70 @@ test("a multi-scope read fails when no scope holds data, or when the server is o
   }
 });
 
+test("the first paid read runs alone, then a few run at once", async () => {
+  const missing = new PersonalServerReadError("missing", 404, { body: '{"error":"NOT_FOUND"}' });
+  let active = 0;
+  let peak = 0;
+  const activeAtStart: Record<string, number> = {};
+  const scopes = ["empty", "first", "c", "d", "e", "f", "g", "h", "i"];
+  const data = await readPresentScopes(scopes, async (scope) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    activeAtStart[scope] = active;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    if (scope === "empty") throw missing;
+    return scope;
+  });
+  // An empty scope settles no payment, so the one after it still runs alone.
+  assert.equal(activeAtStart.empty, 1);
+  assert.equal(activeAtStart.first, 1);
+  assert.equal(activeAtStart.c, 1);
+  assert.equal(peak, SCOPE_READ_CONCURRENCY);
+  assert.deepEqual(Object.keys(data).sort(), scopes.slice(1).sort());
+});
+
+test("a failed read stops the reads that have not been paid for", async () => {
+  const started: string[] = [];
+  const aborted: string[] = [];
+  const failure = new PersonalServerReadError("down", 503);
+  await assert.rejects(
+    readPresentScopes(["a", "b", "c", "d", "e", "f"], async (scope, signal) => {
+      started.push(scope);
+      if (scope === "a") return {};
+      if (scope === "b") throw failure;
+      await new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => {
+          aborted.push(scope);
+          reject(new DOMException("aborted", "AbortError"));
+        }),
+      );
+    }),
+    (error) => error === failure,
+  );
+  assert.deepEqual(started, ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(aborted, ["c", "d", "e"]);
+});
+
+test("reads that outlast the time limit end in an error the page can show", async () => {
+  let signal: AbortSignal | undefined;
+  const error = await readPresentScopes(
+    ["a"],
+    (_scope, given) => {
+      signal = given;
+      return new Promise(() => {});
+    },
+    { timeoutMs: 5 },
+  ).catch((reason: unknown) => reason);
+  assert.equal(mapClientError(error).kind, "unavailable");
+  assert.equal(signal?.aborted, true);
+  // The route has to outlive the reads, with room to answer.
+  assert.ok(SCOPE_READ_TIMEOUT_MS + 30_000 <= 300_000);
+});
+
 test("reads several enclave scopes as separate jobs and finishes when all have", async () => {
   const store = createMemoryDeliveryStore();
-  const scopes = [...LOREBOOK_CHATGPT_APP.scopes];
+  const scopes = ["pdpp.chatgpt.conversations", "pdpp.chatgpt.memories"];
   const [conversations, memories] = scopes as [string, string];
   const submitted: string[] = [];
   let memoriesState: JobState = "running";

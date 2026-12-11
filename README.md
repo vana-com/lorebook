@@ -16,19 +16,16 @@ connection request.
 
 | Journey | Moksha (`?vana_env=dev&network=moksha`) | Mainnet (default) |
 | --- | --- | --- |
-| Quick read | `pdpp.spotify.playlists`, `pdpp.spotify.profile`, `pdpp.spotify.saved_tracks` | `spotify.profile` |
-| Deep cut | `pdpp.chatgpt.conversations`, `pdpp.chatgpt.memories` | `chatgpt.conversations` |
+| Quick read | `pdpp.spotify.` + `profile`, `playlists`, `playlist_items`, `saved_tracks`, `recently_played_contexts`, `top_artists`, `top_tracks` | `spotify.profile` |
+| Deep cut | `pdpp.chatgpt.` + `conversations`, `messages`, `memories`, `custom_gpts`, `custom_instructions`, `shared_conversations`, `account_plan`, `account_profile`, `usage_summary` | `chatgpt.conversations` |
 
-**Moksha** asks for every stream Vana Web collects in the browser for that source. Web's list is the
-limit, not the collector's: `packages/app-core/src/platform/source-list.ts` in unity-surfaces names 3
-Spotify and 2 ChatGPT streams, while the remote collector's connectors also emit others, such as top
-artists and custom instructions. Nothing in the browser saves those yet, so requesting one would send
-the person to Vana Desktop. When Web lists a stream, add its key here and a parser in `src/lib`.
+**Moksha** asks for every stream Vana's remote collector emits for that source. The lists are the
+`scopes` of its connectors, `connectors/spotify/spotify.json` and `connectors/chatgpt/chatgpt.json` in
+vana-com/remote-scraping-service. When one gains a stream, add its key to `constants.ts` and a parser in
+`src/lib`.
 
-Vana's request page grants data that is already in the person's Vana. Whether it can also *collect* a
-missing Spotify or ChatGPT scope in the browser is decided by Vana Web, not by this app. While Web
-lacks that step, a missing scope shows Vana Desktop there, and the browser-only way through is to connect
-the source first at `https://app-dev.vana.org/sources/spotify/connect` (or `/sources/chatgpt/connect`).
+These journeys rely on Vana Web's request page collecting the missing scopes in the browser. Web decides
+that, not this app. A Web build without it shows Vana Desktop for a missing scope instead.
 
 **Mainnet** keeps the two legacy scopes. Web's public-profile form completes the Spotify one, and Vana
 Desktop or Mobile completes the ChatGPT one. Holding a `pdpp.` scope does not satisfy its legacy name
@@ -50,15 +47,22 @@ server adds one fixed same-origin `/api/vana/delivery` URL and a one-time 32-byt
 
 The result page renders whatever the read returned. A scope the Personal Server holds no data for is
 left out (`src/lib/vana/multi-scope-read.ts`); any other failure fails the read, and nothing is
-acknowledged. Memory text never leaves the server: the page shows only a count.
+acknowledged. Message, memory and custom instruction text never leaves the server: the page shows only
+counts. Spotify's top artists and tracks carry no rank, and a Personal Server returns them in key order,
+so the page says "among your top artists" and puts the ones with the most top tracks first.
 
 ### Where the read goes
 
 The approval records where the owner's Personal Server is. For an owner served by the in-browser one
 (PS Lite), which includes wallet sign-in, the status carries a `https://<id>.relay.vana.com` origin and
-Lorebook reads it directly, one scope at a time, paying for each read from its own escrow balance.
-That server lives in the Vana tab, so the tab must stay open until the page appears. An enclave owner's
-scopes are read as one job each.
+Lorebook reads it directly. That server lives in the Vana tab, so the tab must stay open until the page
+appears. An enclave owner's scopes are read as one job each.
+
+Every direct read is paid from Lorebook's own escrow balance. On Moksha that is 0.01 VANA per scope, plus
+0.001 once per grant, so one run costs about 0.071 for Spotify and 0.091 for ChatGPT. The first read runs
+alone, because it also pays the grant's one-time fee; then four run at once. The reads stop after 240
+seconds, inside the route's 300 second limit. A failed run is paid for again on retry. When Lorebook
+cannot pay, the page says so.
 
 ## The mobile end-to-end flow
 
@@ -181,7 +185,8 @@ APP_URL=http://localhost:3010
 ```
 
 On Vercel, set `APP_URL` to the canonical deployed HTTPS origin, and make sure only one host serves
-it. `APP_URL` is what the foreground-delivery callback URL is derived from, so a stale alias
+it. A Vercel preview keeps `APP_URL` as its app identity but returns people to its own branch URL.
+`APP_URL` is what the foreground-delivery callback URL is derived from, so a stale alias
 pointing at an older deployment sends the phone's callback somewhere the capability was never
 registered.
 

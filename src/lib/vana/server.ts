@@ -13,7 +13,7 @@ import {
   mapLorebookSnapshot,
   type LorebookSnapshot,
 } from "@/lib/combined-snapshot";
-import { resolveAppUrl } from "./app-url";
+import { previewOrigin, resolveAppUrl } from "./app-url";
 import type { RequestBinding } from "./binding";
 import { assertGrantReadReady } from "./capability";
 import { LOREBOOK_QUICK_APP, type VanaAppDefinition } from "./constants";
@@ -75,7 +75,7 @@ export function getVanaServerConfig(): VanaServerConfig {
   if (!appPrivateKey) throw new Error("Missing VANA_PRIVATE_KEY.");
   if (!rawAppUrl) throw new Error("Missing APP_URL.");
 
-  const resolvedUrl = resolveAppUrl(rawAppUrl);
+  const resolvedUrl = resolveAppUrl(rawAppUrl, previewOrigin());
   return {
     appPrivateKey,
     ...resolvedUrl,
@@ -172,7 +172,7 @@ export async function readApprovedScopes(
         signTypedData: account.signTypedData,
       };
       const personalServerUrl = directServerUrl(status.personalServerUrl);
-      const data = await readPresentScopes(app.scopes, async (scope) => {
+      const data = await readPresentScopes(app.scopes, async (scope, signal) => {
         const result = await readPersonalServerData({
           personalServerUrl,
           scope,
@@ -180,6 +180,7 @@ export async function readApprovedScopes(
           payerAddress: account.address,
           signMessage,
           escrow,
+          fetchFn: (url, init) => fetch(url, { ...init, signal }),
         });
         return result.data;
       });

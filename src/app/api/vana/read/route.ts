@@ -5,7 +5,8 @@ import { getDeliveredResult } from "@/lib/vana/foreground-delivery";
 import { readApprovedScopes } from "@/lib/vana/server";
 import { NextRequest } from "next/server";
 
-export const maxDuration = 60;
+// A Moksha journey reads up to nine scopes; see SCOPE_READ_TIMEOUT_MS.
+export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   const requestId = requestIdFromUrl(request.url);

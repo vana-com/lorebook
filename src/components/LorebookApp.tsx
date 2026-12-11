@@ -22,7 +22,7 @@ import {
 } from "@/lib/vana/runtime";
 
 type ErrorBody = { kind?: unknown; error?: unknown; detail?: unknown };
-type LorebookErrorKind = "empty" | "failed" | "unavailable";
+type LorebookErrorKind = "empty" | "failed" | "unavailable" | "payment_required";
 type RunningRead = { state: "running"; jobId: string };
 
 export const ENCLAVE_CLIENT_POLL_INTERVAL_MS = 2_500;
@@ -55,19 +55,19 @@ const CHAPTERS: Record<VanaRuntime["network"], Record<LorebookMode, Chapter>> = 
     quick: {
       eyebrow: "A quick read",
       title: "Your listening rhythm",
-      description: "Start with your Spotify profile, playlists and saved tracks.",
-      source: "Spotify",
+      description: "See the artists, tracks and playlists you keep coming back to.",
+      source: "Spotify profile, library and listening",
       promise: "Opens Vana in a new tab",
-      idle: "We’ll ask for your Spotify profile, playlists and saved tracks in one request.",
+      idle: "We’ll ask for your Spotify profile, playlists and their tracks, saved tracks, top artists and tracks, and what you played recently, in one request.",
       action: "Read my listening rhythm",
     },
     deep: {
       eyebrow: "The deep cut",
       title: "Your curiosity map",
       description: "Find the ideas you return to across your ChatGPT conversations.",
-      source: "ChatGPT conversations and memories",
+      source: "ChatGPT history, setup and usage",
       promise: "Opens Vana in a new tab",
-      idle: "We’ll ask for your ChatGPT conversations and memories in one request. We count your memories and never show them.",
+      idle: "We’ll ask for your ChatGPT conversations, messages, memories, custom GPTs and instructions, shared chats, plan, account profile and usage, in one request. We count your messages and memories and never show their text.",
       action: "Map my curiosities",
     },
   },
@@ -115,7 +115,9 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
     const errorBody = isRecord(body) ? (body as ErrorBody) : {};
     const candidate = errorBody.error;
     const kind =
-      errorBody.kind === "failed" || errorBody.kind === "unavailable"
+      errorBody.kind === "failed" ||
+      errorBody.kind === "unavailable" ||
+      errorBody.kind === "payment_required"
         ? errorBody.kind
         : undefined;
     throw new LorebookRequestError(
@@ -190,6 +192,9 @@ export function readFailureCopy(
     return hasDetail
       ? "That read failed, so no new page was added. You can find what happened in Connection details."
       : "That read failed, so no new page was added.";
+  }
+  if (kind === "payment_required") {
+    return "Lorebook couldn’t pay Vana for this read, so no new page was added. The app’s Vana balance may be too low. You were not charged.";
   }
   if (kind === "unavailable") {
     return "We couldn’t reach your data just now. No new page was added.";
@@ -426,26 +431,34 @@ function EmptyPortrait({ mode }: { mode: LorebookJourney }) {
 
 function LoreResult({ data }: { data: LorebookSnapshot }) {
   if (data.kind === "quick") {
-    const { spotify, savedTracks, playlists } = data;
+    const { spotify, savedTracks, playlists, playlistTracks, topArtists, topTracks, recentlyPlayed } = data;
+    const full = [savedTracks, playlists, playlistTracks, topArtists, topTracks, recentlyPlayed].some((part) => part !== null);
     const topArtist = savedTracks?.topArtists[0];
     return (
       <article className="lore-result">
-        <p className="result-label">{savedTracks || playlists ? "Listening rhythm" : "Public rhythm"}</p>
+        <p className="result-label">{full ? "Listening rhythm" : "Public rhythm"}</p>
         {spotify ? (
           <div className="identity-row">
             <div className="result-monogram">{spotify.displayName.charAt(0).toUpperCase() || "♪"}</div>
-            <div><h3>{spotify.displayName}</h3><p>Your public music self has entered the story.</p></div>
+            <div><h3>{spotify.displayName}</h3><p>{full && spotify.followers != null ? `${spotify.followers.toLocaleString()} followers` : "Your public music self has entered the story."}</p></div>
           </div>
         ) : <h3>Your music has entered the story.</h3>}
         <div className="metric-row">
           {savedTracks ? <Metric value={savedTracks.total} label="saved tracks" /> : null}
           {playlists ? <Metric value={playlists.total} label="playlists" /> : null}
-          {spotify ? <Metric value={spotify.followers} label="followers" /> : null}
-          {spotify && !(savedTracks && playlists) ? <Metric value={spotify.following} label="following" /> : null}
+          {playlistTracks !== null ? <Metric value={playlistTracks} label="playlist tracks" /> : null}
+          {spotify && !full ? <Metric value={spotify.followers} label="followers" /> : null}
+          {spotify && !full ? <Metric value={spotify.following} label="following" /> : null}
         </div>
-        <ResultList label="Artists you save most" items={savedTracks?.topArtists.map((artist) => artist.name)} />
-        <ResultList label="Latest saves" items={savedTracks?.recentTracks.map((track) => `${track.name} · ${track.artist}`)} />
-        <ResultList label="Biggest playlists" items={playlists?.names} />
+        {topArtists?.names.length
+          ? <ResultList label="Among your top artists" items={topArtists.names} />
+          : <ResultList label="Artists you save most" items={savedTracks?.topArtists.map((artist) => artist.name)} />}
+        {topTracks?.tracks.length
+          ? <ResultList label="Among your top tracks" items={topTracks.tracks.map(trackLabel)} />
+          : <ResultList label="Latest saves" items={savedTracks?.recentTracks.map(trackLabel)} />}
+        {recentlyPlayed?.names.length
+          ? <ResultList label="Played recently" items={recentlyPlayed.names} />
+          : <ResultList label="Biggest playlists" items={playlists?.names} />}
         <p className="result-voice">{topArtist && topArtist.tracks > 1 ? `You keep coming back to ${topArtist.name}: ${topArtist.tracks.toLocaleString()} saved tracks and counting.` : "A social listener: collecting people and being collected in return."}</p>
       </article>
     );
@@ -470,20 +483,39 @@ function LoreResult({ data }: { data: LorebookSnapshot }) {
     );
   }
 
-  const { conversations: lore, memories } = data;
+  const { conversations: lore, usage } = data;
+  const messages = data.messages ?? lore?.totalMessages ?? null;
+  const setup = [
+    data.plan ? `${data.plan} plan` : null,
+    countLabel(data.customGpts, "custom GPT", "custom GPTs"),
+    countLabel(data.memories, "memory", "memories"),
+    data.customInstructions ? "Custom instructions set" : null,
+    countLabel(data.sharedConversations, "shared chat", "shared chats"),
+    countLabel(data.tenureMonths, "month on ChatGPT", "months on ChatGPT"),
+  ].filter((item) => item !== null);
   return (
     <article className="lore-result">
       <p className="result-label">Curiosity map</p>
       <h3>You keep pulling on interesting threads.</h3>
       <div className="metric-row">
         {lore ? <Metric value={lore.totalConversations} label="conversations" /> : null}
-        {lore ? <Metric value={lore.totalMessages} label="messages" /> : null}
-        {memories ? <Metric value={memories.total} label="memories" /> : null}
+        {messages !== null ? <Metric value={messages} label="messages" /> : null}
+        {usage ? <Metric value={usage.activeDays} label="active days" /> : null}
       </div>
       <ResultList label="Words in your titles" items={lore?.themes} />
-      <p className="result-voice">Your chats read like a workshop with the lights always on.</p>
+      <ResultList label="Your setup" items={setup} />
+      <p className="result-voice">{usage && usage.longestStreakDays > 1 ? `Your longest run of curiosity: ${usage.longestStreakDays.toLocaleString()} days in a row.` : "Your chats read like a workshop with the lights always on."}</p>
     </article>
   );
+}
+
+function trackLabel(track: { name: string; artist: string }): string {
+  return `${track.name} · ${track.artist}`;
+}
+
+/** Null when there is nothing to count, so the page leaves the chip out. */
+function countLabel(count: number | null, one: string, many: string): string | null {
+  return count ? `${count.toLocaleString()} ${count === 1 ? one : many}` : null;
 }
 
 /** One labelled row of chips. Renders nothing when the data holds none. */
@@ -641,7 +673,7 @@ function statusCopy(state: ReturnType<typeof useDirectVanaConnect<LorebookSnapsh
   if (type === "idle") return mode === "desktop-saved-tracks" ? "We’ll ask Vana Desktop for your Spotify saved tracks." : CHAPTERS[network][mode].idle;
   if (type === "creating") return "Opening a private data request…";
   // The owner's Personal Server can run inside the Vana tab, and then every read needs that tab.
-  const keepTabOpen = network === "moksha" ? " Keep the Vana tab open until your page appears." : "";
+  const keepTabOpen = network === "moksha" ? " Keep the Vana tab open until your page appears. A large history can take a few minutes." : "";
   if (type === "awaiting_approval") return `Approve the request in Vana, then come back here.${keepTabOpen}`;
   if (type === "reading") return `Reading only what you approved…${keepTabOpen}`;
   if (type === "error") {

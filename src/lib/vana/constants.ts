@@ -27,19 +27,29 @@ export const SPOTIFY_SAVED_TRACKS_SCOPE = "spotify.savedTracks";
 export const CHATGPT_CONVERSATIONS_SCOPE = "chatgpt.conversations";
 
 /**
- * The streams Vana Web collects in the browser, as PDPP scope keys
- * (`pdpp.<source>.<stream>`). Web sends exactly the scopes its catalog lists for
- * a source (unity-surfaces `packages/app-core/src/platform/source-list.ts`,
- * through `apps/web/src/features/sources/remote-source-scopes.ts`). The remote
- * collector itself knows more streams, such as top artists and custom
- * instructions. Do not add those here until Web lists them: nothing in the
- * browser would save them, so Vana would send the person to Vana Desktop.
+ * Every stream Vana's remote collector emits for the two sources, as PDPP scope
+ * keys (`pdpp.<source>.<stream>`). The lists are the `scopes` of its connectors:
+ * vana-com/remote-scraping-service origin/main 380b0a28,
+ * `connectors/spotify/spotify.json` and `connectors/chatgpt/chatgpt.json`.
+ * Vana Web's own Sources pages collect fewer. A key that is not in those files
+ * can never be collected, so the request would never become ready.
  */
-export const PDPP_SPOTIFY_PLAYLISTS_SCOPE = "pdpp.spotify.playlists";
 export const PDPP_SPOTIFY_PROFILE_SCOPE = "pdpp.spotify.profile";
+export const PDPP_SPOTIFY_PLAYLISTS_SCOPE = "pdpp.spotify.playlists";
+export const PDPP_SPOTIFY_PLAYLIST_ITEMS_SCOPE = "pdpp.spotify.playlist_items";
 export const PDPP_SPOTIFY_SAVED_TRACKS_SCOPE = "pdpp.spotify.saved_tracks";
+export const PDPP_SPOTIFY_RECENT_CONTEXTS_SCOPE = "pdpp.spotify.recently_played_contexts";
+export const PDPP_SPOTIFY_TOP_ARTISTS_SCOPE = "pdpp.spotify.top_artists";
+export const PDPP_SPOTIFY_TOP_TRACKS_SCOPE = "pdpp.spotify.top_tracks";
 export const PDPP_CHATGPT_CONVERSATIONS_SCOPE = "pdpp.chatgpt.conversations";
+export const PDPP_CHATGPT_MESSAGES_SCOPE = "pdpp.chatgpt.messages";
 export const PDPP_CHATGPT_MEMORIES_SCOPE = "pdpp.chatgpt.memories";
+export const PDPP_CHATGPT_CUSTOM_GPTS_SCOPE = "pdpp.chatgpt.custom_gpts";
+export const PDPP_CHATGPT_CUSTOM_INSTRUCTIONS_SCOPE = "pdpp.chatgpt.custom_instructions";
+export const PDPP_CHATGPT_SHARED_CONVERSATIONS_SCOPE = "pdpp.chatgpt.shared_conversations";
+export const PDPP_CHATGPT_ACCOUNT_PLAN_SCOPE = "pdpp.chatgpt.account_plan";
+export const PDPP_CHATGPT_ACCOUNT_PROFILE_SCOPE = "pdpp.chatgpt.account_profile";
+export const PDPP_CHATGPT_USAGE_SUMMARY_SCOPE = "pdpp.chatgpt.usage_summary";
 
 export const DESKTOP_SAVED_TRACKS_FIXTURE = "spotify-saved-tracks";
 
@@ -60,24 +70,38 @@ export const LOREBOOK_DEEP_APP: VanaAppDefinition = {
   mobileDelivery: true,
 };
 
-/** Moksha quick read: every Spotify stream Web collects, in one request. */
+/** Moksha quick read: every Spotify stream Vana collects, in one request. */
 export const LOREBOOK_SPOTIFY_APP: VanaAppDefinition = {
   id: "lorebook-spotify",
   name: "Lorebook",
   source: "spotify",
   scopes: [
-    PDPP_SPOTIFY_PLAYLISTS_SCOPE,
     PDPP_SPOTIFY_PROFILE_SCOPE,
+    PDPP_SPOTIFY_PLAYLISTS_SCOPE,
+    PDPP_SPOTIFY_PLAYLIST_ITEMS_SCOPE,
     PDPP_SPOTIFY_SAVED_TRACKS_SCOPE,
+    PDPP_SPOTIFY_RECENT_CONTEXTS_SCOPE,
+    PDPP_SPOTIFY_TOP_ARTISTS_SCOPE,
+    PDPP_SPOTIFY_TOP_TRACKS_SCOPE,
   ],
 };
 
-/** Moksha deep cut: every ChatGPT stream Web collects, in one request. */
+/** Moksha deep cut: every ChatGPT stream Vana collects, in one request. */
 export const LOREBOOK_CHATGPT_APP: VanaAppDefinition = {
   id: "lorebook-chatgpt",
   name: "Lorebook",
   source: "chatgpt",
-  scopes: [PDPP_CHATGPT_CONVERSATIONS_SCOPE, PDPP_CHATGPT_MEMORIES_SCOPE],
+  scopes: [
+    PDPP_CHATGPT_CONVERSATIONS_SCOPE,
+    PDPP_CHATGPT_MESSAGES_SCOPE,
+    PDPP_CHATGPT_MEMORIES_SCOPE,
+    PDPP_CHATGPT_CUSTOM_GPTS_SCOPE,
+    PDPP_CHATGPT_CUSTOM_INSTRUCTIONS_SCOPE,
+    PDPP_CHATGPT_SHARED_CONVERSATIONS_SCOPE,
+    PDPP_CHATGPT_ACCOUNT_PLAN_SCOPE,
+    PDPP_CHATGPT_ACCOUNT_PROFILE_SCOPE,
+    PDPP_CHATGPT_USAGE_SUMMARY_SCOPE,
+  ],
 };
 
 /** Hidden dev/Moksha fixture used only to prove a real Desktop collection. */
@@ -101,7 +125,7 @@ export type LorebookJourney = LorebookMode | "desktop-saved-tracks";
 
 /**
  * The network picks the scope set, as it picks the Vana app that approves it.
- * Moksha (`app-dev.vana.org`) asks for the full browser-collected set. Mainnet
+ * Moksha (`app-dev.vana.org`) asks for every stream Vana collects. Mainnet
  * keeps the two legacy scopes until the full set is proved there.
  */
 export function appForJourney(
