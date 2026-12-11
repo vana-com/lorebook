@@ -10,10 +10,26 @@ app itself.
 
 ## Two journeys
 
-| Journey | Data requested | Expected handoff |
+The network picks the scope set, because it also picks the Vana app that approves the request
+(`appForJourney` in `src/lib/vana/constants.ts`). Each journey sends all its scopes in **one** data
+connection request.
+
+| Journey | Moksha (`?vana_env=dev&network=moksha`) | Mainnet (default) |
 | --- | --- | --- |
-| Quick read | `spotify.profile` | Vana Web can complete this light request |
-| Deep cut | `chatgpt.conversations` | Vana sends the user to the installed desktop or mobile app when deeper collection is required |
+| Quick read | `pdpp.spotify.` + `profile`, `playlists`, `playlist_items`, `saved_tracks`, `recently_played_contexts`, `top_artists`, `top_tracks` | `spotify.profile` |
+| Deep cut | `pdpp.chatgpt.` + `conversations`, `messages`, `memories`, `custom_gpts`, `custom_instructions`, `shared_conversations`, `account_plan`, `account_profile`, `usage_summary` | `chatgpt.conversations` |
+
+**Moksha** asks for every stream Vana's remote collector emits for that source. The lists are the
+`scopes` of its connectors, `connectors/spotify/spotify.json` and `connectors/chatgpt/chatgpt.json` in
+vana-com/remote-scraping-service. When one gains a stream, add its key to `constants.ts` and a parser in
+`src/lib`.
+
+These journeys rely on Vana Web's request page collecting the missing scopes in the browser. Web decides
+that, not this app. A Web build without it shows Vana Desktop for a missing scope instead.
+
+**Mainnet** keeps the two legacy scopes. Web's public-profile form completes the Spotify one, and Vana
+Desktop or Mobile completes the ChatGPT one. Holding a `pdpp.` scope does not satisfy its legacy name
+on the request page, or the reverse.
 
 Both journeys use the same browser-facing Vana SDK flow:
 
@@ -24,16 +40,37 @@ Both journeys use the same browser-facing Vana SDK flow:
 5. Desktop/light reads use the normal browser path. Mobile-deep reads are delivered to Lorebook's
    authenticated foreground callback while Vana Mobile still exposes the Personal Server.
 
-Lorebook contains no platform detector and no Vana deep link. For deep requests only, its server
-adds one fixed same-origin `/api/vana/delivery` URL and a one-time 32-byte bearer to DCR metadata.
+Lorebook contains no platform detector and no Vana deep link. For the mainnet deep request only, its
+server adds one fixed same-origin `/api/vana/delivery` URL and a one-time 32-byte bearer to DCR metadata.
+
+### What a page shows when data is missing
+
+The result page renders whatever the read returned. A scope the Personal Server holds no data for is
+left out (`src/lib/vana/multi-scope-read.ts`); any other failure fails the read, and nothing is
+acknowledged. Message, memory and custom instruction text never leaves the server: the page shows only
+counts. Spotify's top artists and tracks carry no rank, and a Personal Server returns them in key order,
+so the page says "among your top artists" and puts the ones with the most top tracks first.
+
+### Where the read goes
+
+The approval records where the owner's Personal Server is. For an owner served by the in-browser one
+(PS Lite), which includes wallet sign-in, the status carries a `https://<id>.relay.vana.com` origin and
+Lorebook reads it directly. That server lives in the Vana tab, so the tab must stay open until the page
+appears. An enclave owner's scopes are read as one job each.
+
+Every direct read is paid from Lorebook's own escrow balance. On Moksha that is 0.01 VANA per scope, plus
+0.001 once per grant, so one run costs about 0.071 for Spotify and 0.091 for ChatGPT. The first read runs
+alone, because it also pays the grant's one-time fee; then four run at once. The reads stop after 240
+seconds, inside the route's 300 second limit. A failed run is paid for again on retry. When Lorebook
+cannot pay, the page says so.
 
 ## The mobile end-to-end flow
 
 This is the sequence the repo exists to demonstrate. Nothing in it is mobile-aware except the
 single link Lorebook renders when the SDK hands it one.
 
-1. **Create.** `POST /api/vana/request` calls `createAccessRequest`, and for a deep journey passes
-   `foregroundDelivery: { url, token }` — a fixed same-origin callback plus a one-time bearer.
+1. **Create.** `POST /api/vana/request` calls `createAccessRequest`, and for the mainnet deep journey
+   passes `foregroundDelivery: { url, token }` — a fixed same-origin callback plus a one-time bearer.
    Vana mints a `mobileContinuationUrl` only when the request is deep *and* carries that
    descriptor, because a phone cannot finish a handoff it has no way to deliver back.
 2. **Register.** The bearer's hash is written to the delivery store (see below) alongside the
@@ -113,8 +150,8 @@ All three selectors are required. The fixture is unavailable on production/mainn
 in the normal chapter picker, and does not change either public journey's request contract. A
 successful run renders a bounded saved-track summary only after the paid Personal Server read and
 consumer acknowledgement. The first run requires an authenticated Spotify session in Vana Desktop.
-It is Desktop-only by construction: Lorebook builds a foreground-delivery descriptor only for the
-`deep` journey, so this fixture is never minted a `mobileContinuationUrl`.
+It is Desktop-only by construction: Lorebook builds a foreground-delivery descriptor only for an app
+definition marked `mobileDelivery`, so this fixture is never minted a `mobileContinuationUrl`.
 
 ## Run locally
 
@@ -148,7 +185,8 @@ APP_URL=http://localhost:3010
 ```
 
 On Vercel, set `APP_URL` to the canonical deployed HTTPS origin, and make sure only one host serves
-it. `APP_URL` is what the foreground-delivery callback URL is derived from, so a stale alias
+it. A Vercel preview keeps `APP_URL` as its app identity but returns people to its own branch URL.
+`APP_URL` is what the foreground-delivery callback URL is derived from, so a stale alias
 pointing at an older deployment sends the phone's callback somewhere the capability was never
 registered.
 
@@ -158,8 +196,10 @@ service-plane/network combination you intend to use.
 For phone E2E, override `APP_URL` in `.env.local` with the exact LAN-reachable dev-server URL,
 such as `http://192.168.x.x:3010`; do not copy that placeholder literally.
 
-Optional, in-page connect sheet (build-time, off by default; leave unset in production until Vana
-Account registers the `lorebook` embed client). `?vana_account=` is honoured only on non-production
+Optional, in-page connect sheet for the mainnet deep journey (build-time, off by default; leave unset
+in production until Vana Account registers the `lorebook` embed client). The Moksha journeys never
+offer it, whatever this is set to: the sheet signs in with email, phone or Google only, and those
+journeys must work for a person who signs in with a wallet on Vana's own page. `?vana_account=` is honoured only on non-production
 deploys, and only for origins listed exactly here:
 
 ```dotenv

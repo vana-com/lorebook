@@ -20,7 +20,8 @@ export function mapConversationLore(input: unknown): ConversationLore {
     if (title) titles.push(title);
   }
   const totalMessages = conversations.reduce((sum, conversation) => {
-    if (typeof conversation.message_count === "number") return sum + conversation.message_count;
+    const count = conversation.message_count ?? conversation.message_count_on_current_branch;
+    if (typeof count === "number") return sum + count;
     return sum + (Array.isArray(conversation.messages) ? conversation.messages.length : 0);
   }, 0);
 
@@ -36,7 +37,7 @@ function conversationRows(input: unknown, depth = 0): RecordValue[] {
   if (depth > 4) return [];
   if (Array.isArray(input)) return input.filter(isRecord);
   if (!isRecord(input)) return [];
-  for (const key of ["conversations", "chatgpt.conversations", "data", "result"]) {
+  for (const key of ["conversations", "chatgpt.conversations", "records", "data", "result"]) {
     if (key in input) {
       const rows = conversationRows(input[key], depth + 1);
       if (rows.length > 0) return rows;

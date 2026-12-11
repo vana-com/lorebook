@@ -34,10 +34,10 @@ export async function POST(request: NextRequest) {
     );
     const config = getVanaServerConfig();
     const journey = journeyFromUrl(request.url, runtime);
-    const app = appForJourney(journey);
+    const app = appForJourney(journey, runtime.network);
     const controller = getVanaController(runtime, app, config);
     const foregroundDelivery =
-      journey === "deep"
+      app.mobileDelivery
         ? createForegroundDelivery(config.returnOrigin)
         : undefined;
     // ONE access request for every scope → the approval mints ONE grant that

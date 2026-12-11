@@ -13,7 +13,7 @@ import {
   mapLorebookSnapshot,
   type LorebookSnapshot,
 } from "@/lib/combined-snapshot";
-import { resolveAppUrl } from "./app-url";
+import { previewOrigin, resolveAppUrl } from "./app-url";
 import type { RequestBinding } from "./binding";
 import { assertGrantReadReady } from "./capability";
 import { LOREBOOK_QUICK_APP, type VanaAppDefinition } from "./constants";
@@ -23,6 +23,7 @@ import {
   readResumableEnclaveScopes,
   shouldUseEnclaveRead,
 } from "./enclave";
+import { readPresentScopes } from "./multi-scope-read";
 import { readThenAcknowledge } from "./read-lifecycle";
 import { chainIdForNetwork, type VanaRuntime } from "./runtime";
 
@@ -74,7 +75,7 @@ export function getVanaServerConfig(): VanaServerConfig {
   if (!appPrivateKey) throw new Error("Missing VANA_PRIVATE_KEY.");
   if (!rawAppUrl) throw new Error("Missing APP_URL.");
 
-  const resolvedUrl = resolveAppUrl(rawAppUrl);
+  const resolvedUrl = resolveAppUrl(rawAppUrl, previewOrigin());
   return {
     appPrivateKey,
     ...resolvedUrl,
@@ -112,7 +113,7 @@ export function getVanaController(
   return controller;
 }
 
-/** Read Lorebook's one requested data type, then acknowledge the completed read. */
+/** Read every data type one request covers, then acknowledge the completed read. */
 export async function readApprovedScopes(
   controller: Controller,
   runtime: VanaRuntime,
@@ -130,10 +131,7 @@ export async function readApprovedScopes(
   const grantId = status.grantId as string;
 
   const chainId = chainIdForNetwork(runtime.network);
-  if (app.scopes.length !== 1 || !app.scopes[0]) {
-    throw new PersonalServerReadError("Lorebook requires exactly one approved data type.", 400);
-  }
-  const scope = app.scopes[0];
+  const resultScope = status.scope ?? app.scopes[0] ?? app.source;
   const account = privateKeyToAccount(config.appPrivateKey as `0x${string}`);
   const endpoints = resolveVanaEndpoints(runtime);
   const signMessage = (message: string) => account.signMessage({ message });
@@ -157,8 +155,8 @@ export async function readApprovedScopes(
     if (outcome.state === "running") return outcome;
     return readThenAcknowledge({
       read: async () => ({
-        scope: status.scope ?? scope,
-        data: mapLorebookSnapshot(app, scope, outcome.data[scope]),
+        scope: resultScope,
+        data: mapLorebookSnapshot(app, outcome.data),
       }),
       acknowledge,
       onAcknowledgeError,
@@ -173,18 +171,20 @@ export async function readApprovedScopes(
         chainId,
         signTypedData: account.signTypedData,
       };
-      const result = await readPersonalServerData({
-        personalServerUrl: directServerUrl(status.personalServerUrl),
-        scope,
-        grantId,
-        payerAddress: account.address,
-        signMessage,
-        escrow,
+      const personalServerUrl = directServerUrl(status.personalServerUrl);
+      const data = await readPresentScopes(app.scopes, async (scope, signal) => {
+        const result = await readPersonalServerData({
+          personalServerUrl,
+          scope,
+          grantId,
+          payerAddress: account.address,
+          signMessage,
+          escrow,
+          fetchFn: (url, init) => fetch(url, { ...init, signal }),
+        });
+        return result.data;
       });
-      return {
-        scope: status.scope ?? scope,
-        data: mapLorebookSnapshot(app, scope, result.data),
-      };
+      return { scope: resultScope, data: mapLorebookSnapshot(app, data) };
     },
     acknowledge,
     onAcknowledgeError,
@@ -233,7 +233,7 @@ export async function readForegroundDeliveredScopes(
             502,
           );
         }
-        return { scope, data: mapLorebookSnapshot(app, scope, outcome.data[scope]) };
+        return { scope, data: mapLorebookSnapshot(app, outcome.data) };
       }
       const escrow: EscrowPaymentConfig = {
         client: createEscrowGatewayClient(endpoints.escrowGatewayUrl),
@@ -249,7 +249,7 @@ export async function readForegroundDeliveredScopes(
         signMessage: (message: string) => account.signMessage({ message }),
         escrow,
       });
-      return { scope, data: mapLorebookSnapshot(app, scope, result.data) };
+      return { scope, data: mapLorebookSnapshot(app, { [scope]: result.data }) };
     },
     acknowledge: () => acknowledgeRead(input.requestId, account, endpoints),
     onAcknowledgeError: (error) =>

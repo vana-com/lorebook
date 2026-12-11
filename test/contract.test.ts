@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DataPointDeletedError,
   GrantInvalidError,
   JobNotFoundError,
   JobRejectedError,
   JobTimeoutError,
   OwnerNotReadyError,
+  pdppGrantsToScopes,
 } from "@opendatalabs/vana-sdk";
 import {
   AccessNotApprovedError,
+  createDirectDataController,
   getDirectEndpoints,
   PaymentRequiredError,
   PersonalServerReadError,
@@ -25,7 +28,7 @@ import {
   pollLorebookResult,
   readFailureCopy,
 } from "../src/components/LorebookApp";
-import { resolveAppUrl } from "../src/lib/vana/app-url";
+import { previewOrigin, resolveAppUrl } from "../src/lib/vana/app-url";
 import {
   createRequestBinding,
   readRequestBinding,
@@ -34,10 +37,20 @@ import {
 } from "../src/lib/vana/binding";
 import { assertGrantReadReady } from "../src/lib/vana/capability";
 import {
+  appForId,
+  appForJourney,
+  LOREBOOK_APPS,
+  LOREBOOK_CHATGPT_APP,
   LOREBOOK_DEEP_APP,
   LOREBOOK_DESKTOP_FIXTURE_APP,
   LOREBOOK_QUICK_APP,
+  LOREBOOK_SPOTIFY_APP,
 } from "../src/lib/vana/constants";
+import {
+  readPresentScopes,
+  SCOPE_READ_CONCURRENCY,
+  SCOPE_READ_TIMEOUT_MS,
+} from "../src/lib/vana/multi-scope-read";
 import { mapClientError } from "../src/lib/vana/errors";
 import {
   createMemoryDeliveryStore,
@@ -771,6 +784,35 @@ test("derives a fixed return URL from APP_URL origin", () => {
   assert.throws(() => resolveAppUrl("javascript:alert(1)"), /HTTP or HTTPS/);
 });
 
+test("a preview returns to its own origin and keeps the registered app URL", () => {
+  const hosts = {
+    VERCEL_BRANCH_URL: "lorebook-git-branch.vercel.app",
+    VERCEL_URL: "lorebook-abc.vercel.app",
+  };
+  assert.equal(
+    previewOrigin({ ...hosts, VERCEL_ENV: "preview" }),
+    "https://lorebook-git-branch.vercel.app",
+  );
+  assert.equal(
+    previewOrigin({ VERCEL_ENV: "preview", VERCEL_URL: hosts.VERCEL_URL }),
+    "https://lorebook-abc.vercel.app",
+  );
+  for (const VERCEL_ENV of ["production", "development", undefined]) {
+    assert.equal(previewOrigin({ ...hosts, VERCEL_ENV }), undefined);
+  }
+  assert.deepEqual(resolveAppUrl(`${ORIGIN}/`, "https://lorebook-git-branch.vercel.app"), {
+    appUrl: `${ORIGIN}/`,
+    returnOrigin: "https://lorebook-git-branch.vercel.app",
+    returnUrl: "https://lorebook-git-branch.vercel.app/connect/return",
+  });
+});
+
+test("tells the person when Lorebook could not pay for a read", () => {
+  assert.equal(mapClientError(new PaymentRequiredError("unfunded")).kind, "payment_required");
+  assert.match(readFailureCopy("payment_required"), /couldn’t pay Vana/);
+  assert.notEqual(readFailureCopy("payment_required"), readFailureCopy(undefined));
+});
+
 test("keeps concurrent request bindings independent and rejects tampering", () => {
   const now = 1_000;
   const runtime = { env: "dev", network: "moksha" } as const;
@@ -846,6 +888,14 @@ const BUILDER = `0x${"a".repeat(40)}`;
 const DELIVERED_SNAPSHOT = {
   kind: "deep" as const,
   conversations: { totalConversations: 1, totalMessages: 2, themes: [], recentTitles: [] },
+  messages: null,
+  memories: null,
+  customGpts: null,
+  customInstructions: null,
+  sharedConversations: null,
+  plan: null,
+  tenureMonths: null,
+  usage: null,
 };
 
 test("uses a one-time browser-bound foreground delivery capability", async () => {
@@ -1263,4 +1313,241 @@ test("still rejects unapproved or missing enclave grants and explicit URL requir
   assert.throws(() => assertGrantReadReady({ ...enclave, status: "pending" }), AccessNotApprovedError);
   assert.throws(() => assertGrantReadReady({ ...enclave, grantId: undefined }), AccessNotApprovedError);
   assert.throws(() => assertGrantReadReady(enclave, { requirePersonalServerUrl: true }), AccessNotApprovedError);
+});
+
+test("each network asks for its own scope set, in one app definition per journey", () => {
+  assert.equal(appForJourney("quick", "moksha"), LOREBOOK_SPOTIFY_APP);
+  assert.equal(appForJourney("deep", "moksha"), LOREBOOK_CHATGPT_APP);
+  assert.equal(appForJourney("quick", "mainnet"), LOREBOOK_QUICK_APP);
+  assert.equal(appForJourney("deep", "mainnet"), LOREBOOK_DEEP_APP);
+  assert.equal(
+    appForJourney("desktop-saved-tracks", "moksha"),
+    LOREBOOK_DESKTOP_FIXTURE_APP,
+  );
+  assert.equal(new Set(LOREBOOK_APPS.map((app) => app.id)).size, LOREBOOK_APPS.length);
+  for (const app of LOREBOOK_APPS) assert.equal(appForId(app.id), app);
+  // Only the journey Vana Mobile completes carries a callback for it.
+  assert.deepEqual(
+    LOREBOOK_APPS.filter((app) => app.mobileDelivery),
+    [LOREBOOK_DEEP_APP],
+  );
+});
+
+test("Moksha scopes are the SDK's own keys for every stream Vana collects", () => {
+  // The connectors' `scopes`: vana-com/remote-scraping-service origin/main
+  // 380b0a28, connectors/spotify/spotify.json and connectors/chatgpt/chatgpt.json.
+  assert.deepEqual(
+    LOREBOOK_SPOTIFY_APP.scopes,
+    pdppGrantsToScopes([
+      {
+        source_id: "https://registry.pdpp.dev/sources/spotify",
+        streams: [
+          "profile",
+          "playlists",
+          "playlist_items",
+          "saved_tracks",
+          "recently_played_contexts",
+          "top_artists",
+          "top_tracks",
+        ],
+      },
+    ]),
+  );
+  assert.deepEqual(
+    LOREBOOK_CHATGPT_APP.scopes,
+    pdppGrantsToScopes([
+      {
+        source_id: "https://registry.pdpp.dev/sources/chatgpt",
+        streams: [
+          "conversations",
+          "messages",
+          "memories",
+          "custom_gpts",
+          "custom_instructions",
+          "shared_conversations",
+          "account_plan",
+          "account_profile",
+          "usage_summary",
+        ],
+      },
+    ]),
+  );
+});
+
+test("a Moksha journey sends its whole scope set in one data-connection request", async () => {
+  for (const app of [LOREBOOK_SPOTIFY_APP, LOREBOOK_CHATGPT_APP]) {
+    const bodies: Record<string, unknown>[] = [];
+    const controller = createDirectDataController({
+      env: "dev",
+      network: "moksha",
+      appPrivateKey: `0x${"2".repeat(64)}`,
+      app: { id: app.id, name: app.name, homepageUrl: ORIGIN },
+      source: app.source,
+      scopes: [...app.scopes],
+      fetchFn: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({
+          id: "dcr_scopes",
+          approval_url: "https://app-dev.vana.org/data-connection-requests/dcr_scopes",
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+      },
+    });
+    await controller.createAccessRequest({ returnUrl: `${ORIGIN}/connect/return` }).catch(() => {});
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0]?.scopes, app.scopes);
+  }
+});
+
+test("a multi-scope read keeps going past a scope the owner has no data for", async () => {
+  const noData = (body: string) =>
+    new PersonalServerReadError("Personal Server read failed: 404", 404, { body });
+  const read = async (scope: string) => {
+    if (scope === "stream") throw noData('{"error":{"code":404,"errorCode":"STREAM_DATA_NOT_FOUND"}}');
+    if (scope === "legacy") throw noData('{"error":"NOT_FOUND","message":"No data"}');
+    if (scope === "deleted") throw new DataPointDeletedError("deleted", { scope });
+    return { scope };
+  };
+  assert.deepEqual(await readPresentScopes(["a", "stream", "legacy", "deleted", "b"], read), {
+    a: { scope: "a" },
+    b: { scope: "b" },
+  });
+});
+
+test("a multi-scope read fails when no scope holds data, or when the server is out of reach", async () => {
+  const missing = new PersonalServerReadError("missing", 404, { body: '{"error":"NOT_FOUND"}' });
+  await assert.rejects(
+    readPresentScopes(["a", "b"], async () => Promise.reject(missing)),
+    (error) => error === missing,
+  );
+  // A 404 that did not come from the Personal Server, and any other status.
+  for (const failure of [
+    new PersonalServerReadError("relay", 404, { body: "404 page not found" }),
+    new PersonalServerReadError("down", 503),
+    new PaymentRequiredError("unfunded"),
+  ]) {
+    await assert.rejects(
+      readPresentScopes(["a", "b"], async (scope) => {
+        if (scope === "b") throw failure;
+        return {};
+      }),
+      (error) => error === failure,
+    );
+  }
+});
+
+test("the first paid read runs alone, then a few run at once", async () => {
+  const missing = new PersonalServerReadError("missing", 404, { body: '{"error":"NOT_FOUND"}' });
+  let active = 0;
+  let peak = 0;
+  const activeAtStart: Record<string, number> = {};
+  const scopes = ["empty", "first", "c", "d", "e", "f", "g", "h", "i"];
+  const data = await readPresentScopes(scopes, async (scope) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    activeAtStart[scope] = active;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    if (scope === "empty") throw missing;
+    return scope;
+  });
+  // An empty scope settles no payment, so the one after it still runs alone.
+  assert.equal(activeAtStart.empty, 1);
+  assert.equal(activeAtStart.first, 1);
+  assert.equal(activeAtStart.c, 1);
+  assert.equal(peak, SCOPE_READ_CONCURRENCY);
+  assert.deepEqual(Object.keys(data).sort(), scopes.slice(1).sort());
+});
+
+test("a failed read stops the reads that have not been paid for", async () => {
+  const started: string[] = [];
+  const aborted: string[] = [];
+  const failure = new PersonalServerReadError("down", 503);
+  await assert.rejects(
+    readPresentScopes(["a", "b", "c", "d", "e", "f"], async (scope, signal) => {
+      started.push(scope);
+      if (scope === "a") return {};
+      if (scope === "b") throw failure;
+      await new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => {
+          aborted.push(scope);
+          reject(new DOMException("aborted", "AbortError"));
+        }),
+      );
+    }),
+    (error) => error === failure,
+  );
+  assert.deepEqual(started, ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(aborted, ["c", "d", "e"]);
+});
+
+test("reads that outlast the time limit end in an error the page can show", async () => {
+  let signal: AbortSignal | undefined;
+  const error = await readPresentScopes(
+    ["a"],
+    (_scope, given) => {
+      signal = given;
+      return new Promise(() => {});
+    },
+    { timeoutMs: 5 },
+  ).catch((reason: unknown) => reason);
+  assert.equal(mapClientError(error).kind, "unavailable");
+  assert.equal(signal?.aborted, true);
+  // The route has to outlive the reads, with room to answer.
+  assert.ok(SCOPE_READ_TIMEOUT_MS + 30_000 <= 300_000);
+});
+
+test("reads several enclave scopes as separate jobs and finishes when all have", async () => {
+  const store = createMemoryDeliveryStore();
+  const scopes = ["pdpp.chatgpt.conversations", "pdpp.chatgpt.memories"];
+  const [conversations, memories] = scopes as [string, string];
+  const submitted: string[] = [];
+  let memoriesState: JobState = "running";
+  const input = {
+    ...resumableReadInput("dcr_multi", store),
+    // Real time: the memory store prunes other jobs by the wall clock.
+    now: Date.now,
+    scopes,
+    jobsClientFactory: () => ({
+      submitRawRead: async ({ scope }: { scope: string }) => {
+        submitted.push(scope);
+        return { jobId: scope, state: "queued" as const };
+      },
+      getJob: async (jobId: string) => jobStatus(jobId, "completed"),
+      waitForJob: async (jobId: string) =>
+        jobStatus(jobId, jobId === memories ? memoriesState : "completed"),
+      openResult: async (_result: unknown, options: { expect: { jobId: string } }) =>
+        jobResult(options.expect.jobId),
+    }),
+  } as unknown as Parameters<typeof readResumableEnclaveScopes>[0];
+
+  assert.deepEqual(await readResumableEnclaveScopes(input), { state: "running", jobId: memories });
+  memoriesState = "completed";
+  const outcome = await readResumableEnclaveScopes(input);
+  assert.equal(outcome.state, "completed");
+  assert.deepEqual(
+    outcome.state === "completed" ? Object.keys(outcome.data) : [],
+    [conversations, memories],
+  );
+  assert.deepEqual(submitted, scopes);
+});
+
+test("a browser session can only redeem the exact Moksha scope set it asked for", () => {
+  const privateKey = `0x${"1".repeat(64)}`;
+  const base = {
+    requestId: "dcr_spotify",
+    runtime: { env: "dev", network: "moksha" } as const,
+    returnOrigin: ORIGIN,
+    now: 1_000,
+  };
+  const parse = (value: string) =>
+    readRequestBinding(
+      { get: () => ({ value }) },
+      { requestId: base.requestId, returnOrigin: ORIGIN, now: 1_001 },
+      privateKey,
+    );
+  const bound = createRequestBinding({ ...base, app: LOREBOOK_SPOTIFY_APP }, privateKey);
+  assert.deepEqual(parse(bound)?.scopes, LOREBOOK_SPOTIFY_APP.scopes);
+  const narrowed = { ...LOREBOOK_SPOTIFY_APP, scopes: LOREBOOK_SPOTIFY_APP.scopes.slice(0, 1) };
+  assert.equal(parse(createRequestBinding({ ...base, app: narrowed }, privateKey)), null);
 });
