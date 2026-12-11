@@ -39,23 +39,57 @@ class LorebookRequestError extends Error {
   }
 }
 
-const CHAPTERS: Record<
-  LorebookMode,
-  { eyebrow: string; title: string; description: string; source: string; promise: string }
-> = {
-  quick: {
-    eyebrow: "A quick read",
-    title: "Your public rhythm",
-    description: "Start with your Spotify profile. A light touch, no account history required.",
-    source: "Spotify profile",
-    promise: "Usually under a minute",
+type Chapter = {
+  eyebrow: string;
+  title: string;
+  description: string;
+  source: string;
+  promise: string;
+  idle: string;
+  action: string;
+};
+
+/** Each network requests its own scope set (see `appForJourney`), so each has its own copy. */
+const CHAPTERS: Record<VanaRuntime["network"], Record<LorebookMode, Chapter>> = {
+  moksha: {
+    quick: {
+      eyebrow: "A quick read",
+      title: "Your listening rhythm",
+      description: "Start with your Spotify profile, playlists and saved tracks.",
+      source: "Spotify",
+      promise: "Opens Vana in a new tab",
+      idle: "We’ll ask for your Spotify profile, playlists and saved tracks in one request.",
+      action: "Read my listening rhythm",
+    },
+    deep: {
+      eyebrow: "The deep cut",
+      title: "Your curiosity map",
+      description: "Find the ideas you return to across your ChatGPT conversations.",
+      source: "ChatGPT conversations and memories",
+      promise: "Opens Vana in a new tab",
+      idle: "We’ll ask for your ChatGPT conversations and memories in one request. We count your memories and never show them.",
+      action: "Map my curiosities",
+    },
   },
-  deep: {
-    eyebrow: "The deep cut",
-    title: "Your curiosity map",
-    description: "Find the ideas you return to across your ChatGPT conversations.",
-    source: "ChatGPT conversations",
-    promise: "Opens the Vana app when needed",
+  mainnet: {
+    quick: {
+      eyebrow: "A quick read",
+      title: "Your public rhythm",
+      description: "Start with your Spotify profile. A light touch, no account history required.",
+      source: "Spotify profile",
+      promise: "Usually under a minute",
+      idle: "We’ll ask for your Spotify profile—nothing more.",
+      action: "Read my public rhythm",
+    },
+    deep: {
+      eyebrow: "The deep cut",
+      title: "Your curiosity map",
+      description: "Find the ideas you return to across your ChatGPT conversations.",
+      source: "ChatGPT conversations",
+      promise: "Opens the Vana app when needed",
+      idle: "We’ll ask for your ChatGPT conversations and summarize patterns locally.",
+      action: "Map my curiosities",
+    },
   },
 };
 
@@ -181,9 +215,12 @@ export function LorebookApp({
       ),
   };
   const connect = useDirectVanaConnect<LorebookSnapshot>(transports);
-  // The deep chapter can also connect in Vana's in-page sheet: the same flow,
-  // presented in a sheet instead of a tab.
+  // The mainnet deep chapter can also connect in Vana's in-page sheet: the same
+  // flow, presented in a sheet instead of a tab. Moksha never offers it: the
+  // sheet signs in with email, phone or Google only, and that demo signs in
+  // with a wallet on Vana's own page.
   const [accountOrigin, setAccountOrigin] = useState<string | null>(null);
+  const [network, setNetwork] = useState<VanaRuntime["network"]>(defaultNetwork);
   const sheet = useDirectVanaConnect<LorebookSnapshot>({
     ...transports,
     authorizeRequest: (requestId) =>
@@ -209,6 +246,7 @@ export function LorebookApp({
     try {
       const search = window.location.search;
       const runtime = resolveLaunchRuntime(new URLSearchParams(search), defaultNetwork, defaultEnv);
+      setNetwork(runtime.network);
       setAccountOrigin(resolveVanaAccountOrigin(runtime.env, search));
     } catch {
       setAccountOrigin(null);
@@ -258,8 +296,8 @@ export function LorebookApp({
                 </span>
               </div>
             ) : null}
-            {mode !== "desktop-saved-tracks" ? (Object.keys(CHAPTERS) as LorebookMode[]).map((chapterMode) => {
-              const chapter = CHAPTERS[chapterMode];
+            {mode !== "desktop-saved-tracks" ? (Object.keys(CHAPTERS[network]) as LorebookMode[]).map((chapterMode) => {
+              const chapter = CHAPTERS[network][chapterMode];
               const selected = chapterMode === mode;
               return (
                 <button
@@ -290,10 +328,11 @@ export function LorebookApp({
           <ConnectAction
             connect={connect}
             mode={mode}
+            network={network}
             defaultEnv={defaultEnv}
             defaultNetwork={defaultNetwork}
           />
-          {mode === "deep" && connect.state.type === "idle" && accountOrigin && isVanaSheetEnabled() ? <SheetConnectAction sheet={sheet} /> : null}
+          {mode === "deep" && network === "mainnet" && connect.state.type === "idle" && accountOrigin && isVanaSheetEnabled() ? <SheetConnectAction sheet={sheet} /> : null}
         </div>
       </section>
 
@@ -387,19 +426,27 @@ function EmptyPortrait({ mode }: { mode: LorebookJourney }) {
 
 function LoreResult({ data }: { data: LorebookSnapshot }) {
   if (data.kind === "quick") {
-    const { spotify } = data;
+    const { spotify, savedTracks, playlists } = data;
+    const topArtist = savedTracks?.topArtists[0];
     return (
       <article className="lore-result">
-        <p className="result-label">Public rhythm</p>
-        <div className="identity-row">
-          <div className="result-monogram">{spotify.displayName.charAt(0).toUpperCase() || "♪"}</div>
-          <div><h3>{spotify.displayName}</h3><p>Your public music self has entered the story.</p></div>
-        </div>
+        <p className="result-label">{savedTracks || playlists ? "Listening rhythm" : "Public rhythm"}</p>
+        {spotify ? (
+          <div className="identity-row">
+            <div className="result-monogram">{spotify.displayName.charAt(0).toUpperCase() || "♪"}</div>
+            <div><h3>{spotify.displayName}</h3><p>Your public music self has entered the story.</p></div>
+          </div>
+        ) : <h3>Your music has entered the story.</h3>}
         <div className="metric-row">
-          <Metric value={spotify.followers} label="followers" />
-          <Metric value={spotify.following} label="following" />
+          {savedTracks ? <Metric value={savedTracks.total} label="saved tracks" /> : null}
+          {playlists ? <Metric value={playlists.total} label="playlists" /> : null}
+          {spotify ? <Metric value={spotify.followers} label="followers" /> : null}
+          {spotify && !(savedTracks && playlists) ? <Metric value={spotify.following} label="following" /> : null}
         </div>
-        <p className="result-voice">A social listener: collecting people and being collected in return.</p>
+        <ResultList label="Artists you save most" items={savedTracks?.topArtists.map((artist) => artist.name)} />
+        <ResultList label="Latest saves" items={savedTracks?.recentTracks.map((track) => `${track.name} · ${track.artist}`)} />
+        <ResultList label="Biggest playlists" items={playlists?.names} />
+        <p className="result-voice">{topArtist && topArtist.tracks > 1 ? `You keep coming back to ${topArtist.name}: ${topArtist.tracks.toLocaleString()} saved tracks and counting.` : "A social listener: collecting people and being collected in return."}</p>
       </article>
     );
   }
@@ -423,20 +470,30 @@ function LoreResult({ data }: { data: LorebookSnapshot }) {
     );
   }
 
-  const lore = data.conversations;
+  const { conversations: lore, memories } = data;
   return (
     <article className="lore-result">
       <p className="result-label">Curiosity map</p>
       <h3>You keep pulling on interesting threads.</h3>
       <div className="metric-row">
-        <Metric value={lore.totalConversations} label="conversations" />
-        <Metric value={lore.totalMessages} label="messages" />
+        {lore ? <Metric value={lore.totalConversations} label="conversations" /> : null}
+        {lore ? <Metric value={lore.totalMessages} label="messages" /> : null}
+        {memories ? <Metric value={memories.total} label="memories" /> : null}
       </div>
-      <div className="theme-cloud">
-        {(lore.themes.length > 0 ? lore.themes : ["Curious", "Exploring", "Making"]).map((theme) => <span key={theme}>{theme}</span>)}
-      </div>
+      <ResultList label="Words in your titles" items={lore?.themes} />
       <p className="result-voice">Your chats read like a workshop with the lights always on.</p>
     </article>
+  );
+}
+
+/** One labelled row of chips. Renders nothing when the data holds none. */
+function ResultList({ label, items }: { label: string; items: string[] | undefined }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="result-list">
+      <p>{label}</p>
+      <div className="theme-cloud">{items.map((item, index) => <span key={`${index}:${item}`}>{item}</span>)}</div>
+    </div>
   );
 }
 
@@ -447,11 +504,13 @@ function Metric({ value, label }: { value: number | null; label: string }) {
 function ConnectAction({
   connect,
   mode,
+  network,
   defaultEnv,
   defaultNetwork,
 }: {
   connect: ReturnType<typeof useDirectVanaConnect<LorebookSnapshot>>;
   mode: LorebookJourney;
+  network: VanaRuntime["network"];
   defaultEnv: VanaRuntime["env"];
   defaultNetwork: VanaRuntime["network"];
 }) {
@@ -522,7 +581,7 @@ function ConnectAction({
 
   return (
     <div className="connect-action" aria-live="polite">
-      <p>{statusCopy(state, Boolean(mobileContinuationUrl), Boolean(approvalRecoveryUrl), mode, returningFromVana, retryNotice)}</p>
+      <p>{statusCopy(state, Boolean(mobileContinuationUrl), Boolean(approvalRecoveryUrl), mode, network, returningFromVana, retryNotice)}</p>
       {mobileContinuationUrl ? (
         returningFromVana ? (
           <>
@@ -536,7 +595,7 @@ function ConnectAction({
       {approvalRecoveryUrl ? (
         <a className="secondary-button" href={approvalRecoveryUrl} target="_blank" rel="noreferrer">Open Vana approval</a>
       ) : null}
-      {state.type === "idle" ? <button className="primary-button" type="button" onClick={() => void connect.start()}>{mode === "quick" ? "Read my public rhythm" : mode === "desktop-saved-tracks" ? "Import my liked songs" : "Map my curiosities"}<ArrowIcon /></button> : null}
+      {state.type === "idle" ? <button className="primary-button" type="button" onClick={() => void connect.start()}>{mode === "desktop-saved-tracks" ? "Import my liked songs" : CHAPTERS[network][mode].action}<ArrowIcon /></button> : null}
       {SPINNER_STATES.includes(state.type) ? <button className="primary-button loading" type="button" disabled><span className="spinner" />{state.type === "reading" ? "Writing your page…" : "Waiting for Vana…"}</button> : null}
       {state.type === "error" ? <button className={`primary-button${retryPending ? " loading" : ""}`} type="button" disabled={retryPending} onClick={() => void retryRead()}>{retryPending ? <><span className="spinner" />Trying that read again…</> : <>Try that again<ArrowIcon /></>}</button> : null}
       <details className="connection-details">
@@ -573,16 +632,18 @@ function SheetConnectAction({ sheet }: { sheet: ReturnType<typeof useDirectVanaC
   );
 }
 
-function statusCopy(state: ReturnType<typeof useDirectVanaConnect<LorebookSnapshot>>["state"], hasMobileContinuation: boolean, hasApprovalRecovery: boolean, mode: LorebookJourney, returningFromVana = false, retryNotice: RetryNotice = null): string {
+function statusCopy(state: ReturnType<typeof useDirectVanaConnect<LorebookSnapshot>>["state"], hasMobileContinuation: boolean, hasApprovalRecovery: boolean, mode: LorebookJourney, network: VanaRuntime["network"], returningFromVana = false, retryNotice: RetryNotice = null): string {
   const type = state.type;
   if (retryNotice === "fresh_approval_required") return "Your earlier approval can’t be reused. Review this request in Vana and approve it again.";
   if (returningFromVana) return "Welcome back—we’re picking up what you approved in Vana. This takes a few seconds.";
   if (hasMobileContinuation) return "Open Vana to review this request, then come back to this tab.";
   if (hasApprovalRecovery) return "Vana approval is ready. Open it to continue.";
-  if (type === "idle") return mode === "quick" ? "We’ll ask for your Spotify profile—nothing more." : mode === "desktop-saved-tracks" ? "We’ll ask Vana Desktop for your Spotify saved tracks." : "We’ll ask for your ChatGPT conversations and summarize patterns locally.";
+  if (type === "idle") return mode === "desktop-saved-tracks" ? "We’ll ask Vana Desktop for your Spotify saved tracks." : CHAPTERS[network][mode].idle;
   if (type === "creating") return "Opening a private data request…";
-  if (type === "awaiting_approval") return "Approve the request in Vana, then come back here.";
-  if (type === "reading") return "Reading only what you approved…";
+  // The owner's Personal Server can run inside the Vana tab, and then every read needs that tab.
+  const keepTabOpen = network === "moksha" ? " Keep the Vana tab open until your page appears." : "";
+  if (type === "awaiting_approval") return `Approve the request in Vana, then come back here.${keepTabOpen}`;
+  if (type === "reading") return `Reading only what you approved…${keepTabOpen}`;
   if (type === "error") {
     if (state.error instanceof LorebookRequestError) {
       return readFailureCopy(state.error.kind, Boolean(state.error.detail));

@@ -171,7 +171,7 @@ export type EnclaveReadOutcome =
   | { state: "running"; jobId: string }
   | { state: "completed"; data: Record<string, unknown> };
 
-export async function readResumableEnclaveScopes(input: {
+type ResumableEnclaveReadInput = {
   requestId: string;
   gatewayUrl: string;
   chainId: number;
@@ -188,15 +188,39 @@ export async function readResumableEnclaveScopes(input: {
     ReturnType<typeof createJobsClient>,
     "submitRawRead" | "getJob" | "waitForJob" | "openResult"
   >;
-}): Promise<EnclaveReadOutcome> {
+};
+
+/**
+ * Read every approved scope, one resumable enclave job each. The jobs run side
+ * by side, so more scopes do not lengthen one call past a single poll window.
+ * Reports `running` until all of them have completed.
+ */
+export async function readResumableEnclaveScopes(
+  input: ResumableEnclaveReadInput,
+): Promise<EnclaveReadOutcome> {
+  if (input.scopes.length === 0) {
+    throw new EnclaveReadError("Lorebook requires at least one approved data type.", 400);
+  }
+  const outcomes = await Promise.all(
+    input.scopes.map((scope) => readResumableEnclaveScope(input, scope)),
+  );
+  const data: Record<string, unknown> = {};
+  for (const outcome of outcomes) {
+    if (outcome.state === "running") return outcome;
+    Object.assign(data, outcome.data);
+  }
+  return { state: "completed", data };
+}
+
+async function readResumableEnclaveScope(
+  input: ResumableEnclaveReadInput,
+  scope: string,
+): Promise<EnclaveReadOutcome> {
   const gatewayUrl = gatewayOrigin(input.gatewayUrl);
   if (!GRANT_ID_PATTERN.test(input.grantId)) {
     throw new EnclaveReadError("The approved grant id is invalid.", 502);
   }
-  if (input.scopes.length !== 1 || !input.scopes[0]) {
-    throw new EnclaveReadError("Lorebook requires exactly one approved data type.", 400);
-  }
-  const scope = input.scopes[0];
+  const jobKey = input.scopes.length === 1 ? input.requestId : `${input.requestId}:${scope}`;
   const now = input.now ?? Date.now;
   const store = input.store ?? getDeliveryStore();
   const client = (input.jobsClientFactory ?? createJobsClient)({
@@ -205,7 +229,7 @@ export async function readResumableEnclaveScopes(input: {
     builderPrivateKey: input.builderPrivateKey as Hex,
   });
 
-  let stored = await store.readEnclaveJob(input.requestId, now());
+  let stored = await store.readEnclaveJob(jobKey, now());
   let inlineJob: JobStatus | undefined;
   if (!stored || stored.scope !== scope || TERMINAL_FAILURE_STATES.has(stored.state)) {
     const owner = await resolveGrantOwner({
@@ -235,13 +259,13 @@ export async function readResumableEnclaveScopes(input: {
     };
     // Persist immediately after submission so the next function invocation
     // resumes this exact job rather than minting another UUID.
-    await store.putEnclaveJob(input.requestId, stored);
+    await store.putEnclaveJob(jobKey, stored);
     inlineJob = submitted.job;
   }
 
   if (stored.state !== "completed" && now() >= stored.deadlineAt) {
     const expired = { ...stored, state: "expired" as const };
-    await store.putEnclaveJob(input.requestId, expired);
+    await store.putEnclaveJob(jobKey, expired);
     throw terminalJobError(expired.jobId, expired.state);
   }
 
@@ -261,7 +285,7 @@ export async function readResumableEnclaveScopes(input: {
         const timeoutState = jobStateFromError(error);
         if (timeoutState && TERMINAL_FAILURE_STATES.has(timeoutState)) {
           stored = { ...stored, state: timeoutState };
-          await store.putEnclaveJob(input.requestId, stored);
+          await store.putEnclaveJob(jobKey, stored);
           throw terminalJobError(stored.jobId, timeoutState);
         }
         return { state: "running", jobId: stored.jobId };
@@ -271,7 +295,7 @@ export async function readResumableEnclaveScopes(input: {
   }
 
   stored = { ...stored, state: job.state };
-  await store.putEnclaveJob(input.requestId, stored);
+  await store.putEnclaveJob(jobKey, stored);
   if (!isTerminalJob(job)) {
     return { state: "running", jobId: stored.jobId };
   }

@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DataPointDeletedError,
   GrantInvalidError,
   JobNotFoundError,
   JobRejectedError,
   JobTimeoutError,
   OwnerNotReadyError,
+  pdppGrantsToScopes,
 } from "@opendatalabs/vana-sdk";
 import {
   AccessNotApprovedError,
+  createDirectDataController,
   getDirectEndpoints,
   PaymentRequiredError,
   PersonalServerReadError,
@@ -34,10 +37,16 @@ import {
 } from "../src/lib/vana/binding";
 import { assertGrantReadReady } from "../src/lib/vana/capability";
 import {
+  appForId,
+  appForJourney,
+  LOREBOOK_APPS,
+  LOREBOOK_CHATGPT_APP,
   LOREBOOK_DEEP_APP,
   LOREBOOK_DESKTOP_FIXTURE_APP,
   LOREBOOK_QUICK_APP,
+  LOREBOOK_SPOTIFY_APP,
 } from "../src/lib/vana/constants";
+import { readPresentScopes } from "../src/lib/vana/multi-scope-read";
 import { mapClientError } from "../src/lib/vana/errors";
 import {
   createMemoryDeliveryStore,
@@ -846,6 +855,7 @@ const BUILDER = `0x${"a".repeat(40)}`;
 const DELIVERED_SNAPSHOT = {
   kind: "deep" as const,
   conversations: { totalConversations: 1, totalMessages: 2, themes: [], recentTitles: [] },
+  memories: null,
 };
 
 test("uses a one-time browser-bound foreground delivery capability", async () => {
@@ -1263,4 +1273,162 @@ test("still rejects unapproved or missing enclave grants and explicit URL requir
   assert.throws(() => assertGrantReadReady({ ...enclave, status: "pending" }), AccessNotApprovedError);
   assert.throws(() => assertGrantReadReady({ ...enclave, grantId: undefined }), AccessNotApprovedError);
   assert.throws(() => assertGrantReadReady(enclave, { requirePersonalServerUrl: true }), AccessNotApprovedError);
+});
+
+test("each network asks for its own scope set, in one app definition per journey", () => {
+  assert.equal(appForJourney("quick", "moksha"), LOREBOOK_SPOTIFY_APP);
+  assert.equal(appForJourney("deep", "moksha"), LOREBOOK_CHATGPT_APP);
+  assert.equal(appForJourney("quick", "mainnet"), LOREBOOK_QUICK_APP);
+  assert.equal(appForJourney("deep", "mainnet"), LOREBOOK_DEEP_APP);
+  assert.equal(
+    appForJourney("desktop-saved-tracks", "moksha"),
+    LOREBOOK_DESKTOP_FIXTURE_APP,
+  );
+  assert.equal(new Set(LOREBOOK_APPS.map((app) => app.id)).size, LOREBOOK_APPS.length);
+  for (const app of LOREBOOK_APPS) assert.equal(appForId(app.id), app);
+  // Only the journey Vana Mobile completes carries a callback for it.
+  assert.deepEqual(
+    LOREBOOK_APPS.filter((app) => app.mobileDelivery),
+    [LOREBOOK_DEEP_APP],
+  );
+});
+
+test("Moksha scopes are the SDK's own keys for the streams Web collects", () => {
+  // The streams behind Web's catalog entries: unity-surfaces origin/dev
+  // 2b701bba4, packages/app-core/src/platform/source-list.ts.
+  assert.deepEqual(
+    LOREBOOK_SPOTIFY_APP.scopes,
+    pdppGrantsToScopes([
+      {
+        source_id: "https://registry.pdpp.dev/sources/spotify",
+        streams: ["playlists", "profile", "saved_tracks"],
+      },
+    ]),
+  );
+  assert.deepEqual(
+    LOREBOOK_CHATGPT_APP.scopes,
+    pdppGrantsToScopes([
+      {
+        source_id: "https://registry.pdpp.dev/sources/chatgpt",
+        streams: ["conversations", "memories"],
+      },
+    ]),
+  );
+});
+
+test("a Moksha journey sends its whole scope set in one data-connection request", async () => {
+  for (const app of [LOREBOOK_SPOTIFY_APP, LOREBOOK_CHATGPT_APP]) {
+    const bodies: Record<string, unknown>[] = [];
+    const controller = createDirectDataController({
+      env: "dev",
+      network: "moksha",
+      appPrivateKey: `0x${"2".repeat(64)}`,
+      app: { id: app.id, name: app.name, homepageUrl: ORIGIN },
+      source: app.source,
+      scopes: [...app.scopes],
+      fetchFn: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({
+          id: "dcr_scopes",
+          approval_url: "https://app-dev.vana.org/data-connection-requests/dcr_scopes",
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+      },
+    });
+    await controller.createAccessRequest({ returnUrl: `${ORIGIN}/connect/return` }).catch(() => {});
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0]?.scopes, app.scopes);
+  }
+});
+
+test("a multi-scope read keeps going past a scope the owner has no data for", async () => {
+  const noData = (body: string) =>
+    new PersonalServerReadError("Personal Server read failed: 404", 404, { body });
+  const read = async (scope: string) => {
+    if (scope === "stream") throw noData('{"error":{"code":404,"errorCode":"STREAM_DATA_NOT_FOUND"}}');
+    if (scope === "legacy") throw noData('{"error":"NOT_FOUND","message":"No data"}');
+    if (scope === "deleted") throw new DataPointDeletedError("deleted", { scope });
+    return { scope };
+  };
+  assert.deepEqual(await readPresentScopes(["a", "stream", "legacy", "deleted", "b"], read), {
+    a: { scope: "a" },
+    b: { scope: "b" },
+  });
+});
+
+test("a multi-scope read fails when no scope holds data, or when the server is out of reach", async () => {
+  const missing = new PersonalServerReadError("missing", 404, { body: '{"error":"NOT_FOUND"}' });
+  await assert.rejects(
+    readPresentScopes(["a", "b"], async () => Promise.reject(missing)),
+    (error) => error === missing,
+  );
+  // A 404 that did not come from the Personal Server, and any other status.
+  for (const failure of [
+    new PersonalServerReadError("relay", 404, { body: "404 page not found" }),
+    new PersonalServerReadError("down", 503),
+    new PaymentRequiredError("unfunded"),
+  ]) {
+    await assert.rejects(
+      readPresentScopes(["a", "b"], async (scope) => {
+        if (scope === "b") throw failure;
+        return {};
+      }),
+      (error) => error === failure,
+    );
+  }
+});
+
+test("reads several enclave scopes as separate jobs and finishes when all have", async () => {
+  const store = createMemoryDeliveryStore();
+  const scopes = [...LOREBOOK_CHATGPT_APP.scopes];
+  const [conversations, memories] = scopes as [string, string];
+  const submitted: string[] = [];
+  let memoriesState: JobState = "running";
+  const input = {
+    ...resumableReadInput("dcr_multi", store),
+    // Real time: the memory store prunes other jobs by the wall clock.
+    now: Date.now,
+    scopes,
+    jobsClientFactory: () => ({
+      submitRawRead: async ({ scope }: { scope: string }) => {
+        submitted.push(scope);
+        return { jobId: scope, state: "queued" as const };
+      },
+      getJob: async (jobId: string) => jobStatus(jobId, "completed"),
+      waitForJob: async (jobId: string) =>
+        jobStatus(jobId, jobId === memories ? memoriesState : "completed"),
+      openResult: async (_result: unknown, options: { expect: { jobId: string } }) =>
+        jobResult(options.expect.jobId),
+    }),
+  } as unknown as Parameters<typeof readResumableEnclaveScopes>[0];
+
+  assert.deepEqual(await readResumableEnclaveScopes(input), { state: "running", jobId: memories });
+  memoriesState = "completed";
+  const outcome = await readResumableEnclaveScopes(input);
+  assert.equal(outcome.state, "completed");
+  assert.deepEqual(
+    outcome.state === "completed" ? Object.keys(outcome.data) : [],
+    [conversations, memories],
+  );
+  assert.deepEqual(submitted, scopes);
+});
+
+test("a browser session can only redeem the exact Moksha scope set it asked for", () => {
+  const privateKey = `0x${"1".repeat(64)}`;
+  const base = {
+    requestId: "dcr_spotify",
+    runtime: { env: "dev", network: "moksha" } as const,
+    returnOrigin: ORIGIN,
+    now: 1_000,
+  };
+  const parse = (value: string) =>
+    readRequestBinding(
+      { get: () => ({ value }) },
+      { requestId: base.requestId, returnOrigin: ORIGIN, now: 1_001 },
+      privateKey,
+    );
+  const bound = createRequestBinding({ ...base, app: LOREBOOK_SPOTIFY_APP }, privateKey);
+  assert.deepEqual(parse(bound)?.scopes, LOREBOOK_SPOTIFY_APP.scopes);
+  const narrowed = { ...LOREBOOK_SPOTIFY_APP, scopes: LOREBOOK_SPOTIFY_APP.scopes.slice(0, 1) };
+  assert.equal(parse(createRequestBinding({ ...base, app: narrowed }, privateKey)), null);
 });

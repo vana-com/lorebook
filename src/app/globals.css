@@ -105,12 +105,14 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .result-monogram { width: 66px; height: 66px; border-radius: 50%; outline: 1px solid rgba(255,255,255,.1); }
 .result-monogram { display: grid; place-items: center; background: var(--moss-bright); color: var(--night); font-size: 25px; }
 .identity-row p { margin-top: 5px; color: rgba(247,244,233,.62); line-height: 1.4; }
-.metric-row { display: flex; gap: 12px; }
+.metric-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .metric { min-width: 128px; padding: 16px 18px; border-radius: 16px; background: rgba(255,255,255,.08); }
 .metric strong { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
 .metric span { color: rgba(247,244,233,.58); font-size: 12px; }
 .theme-cloud { display: flex; flex-wrap: wrap; gap: 8px; }
 .theme-cloud span { padding: 8px 12px; border-radius: 999px; color: var(--night); background: #e3a5b7; font-size: 13px; }
+.result-list { display: grid; gap: 10px; }
+.result-list > p { color: rgba(247,244,233,.58); font-size: 12px; }
 .result-voice { padding-top: 18px; border-top: 1px solid rgba(255,255,255,.11); color: rgba(247,244,233,.72); font-family: Georgia, serif; font-size: 17px; font-style: italic; line-height: 1.45; }
 
 .connect-action { display: grid; gap: 13px; margin-top: 25px; }

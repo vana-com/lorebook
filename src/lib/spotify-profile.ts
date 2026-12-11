@@ -24,7 +24,7 @@ function unwrap(input: unknown, depth = 0): RecordValue | null {
   if (["display_name", "displayName", "followers", "following"].some((key) => key in input)) {
     return input;
   }
-  for (const key of ["spotify.profile", "profile", "data", "result", "user"]) {
+  for (const key of ["spotify.profile", "profile", "records", "data", "result", "user"]) {
     if (key in input) {
       const nested = unwrap(input[key], depth + 1);
       if (nested) return nested;
