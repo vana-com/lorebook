@@ -12,6 +12,7 @@ import {
   LOREBOOK_DESKTOP_FIXTURE_APP,
   LOREBOOK_QUICK_APP,
   LOREBOOK_SPOTIFY_APP,
+  PDPP_SPOTIFY_STREAM_SCOPES,
 } from "../src/lib/vana/constants";
 
 // PDPP stream rows as the connectors emit them. Field names and nullability come
@@ -79,6 +80,9 @@ const topTrack = (id: string, name: string, artist_names: string[], time_range: 
   duration_ms: null,
   time_range,
 });
+
+/** The mapper reads every Spotify stream; Lorebook's own request asks for the profile only. */
+const SPOTIFY_ALL_STREAMS_APP = { ...LOREBOOK_SPOTIFY_APP, scopes: PDPP_SPOTIFY_STREAM_SCOPES };
 
 const SPOTIFY_STREAMS = {
   "pdpp.spotify.playlists": stream("spotify", [
@@ -209,7 +213,7 @@ const CHATGPT_STREAMS = {
 };
 
 test("maps the full Spotify set into one portrait without private row fields", () => {
-  const snapshot = mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, SPOTIFY_STREAMS);
+  const snapshot = mapLorebookSnapshot(SPOTIFY_ALL_STREAMS_APP, SPOTIFY_STREAMS);
   assert.deepEqual(snapshot, {
     kind: "quick",
     spotify: {
@@ -237,8 +241,20 @@ test("maps the full Spotify set into one portrait without private row fields", (
     // Latest first. The album is counted, but no stream names it.
     recentlyPlayed: { total: 3, names: ["Bo", "Long one"] },
   });
-  assert.deepEqual(Object.keys(SPOTIFY_STREAMS).sort(), [...LOREBOOK_SPOTIFY_APP.scopes].sort());
+  assert.deepEqual(Object.keys(SPOTIFY_STREAMS).sort(), [...PDPP_SPOTIFY_STREAM_SCOPES].sort());
   assert.ok(!JSON.stringify(snapshot).includes("private"));
+});
+
+test("the Moksha Spotify request reads the profile and nothing else", () => {
+  const profile = "pdpp.spotify.profile";
+  const snapshot = mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, { [profile]: SPOTIFY_STREAMS[profile] });
+  assert.ok(snapshot.kind === "quick");
+  assert.equal(snapshot.spotify?.displayName, "Sam");
+  assert.equal(snapshot.playlists, null);
+  assert.throws(
+    () => mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, SPOTIFY_STREAMS),
+    /cannot read pdpp\.spotify\./,
+  );
 });
 
 test("maps the full ChatGPT set and never returns private text", () => {
@@ -266,7 +282,7 @@ test("maps the full ChatGPT set and never returns private text", () => {
 
 test("any one stream can be the only one with data", () => {
   for (const [app, streams] of [
-    [LOREBOOK_SPOTIFY_APP, SPOTIFY_STREAMS],
+    [SPOTIFY_ALL_STREAMS_APP, SPOTIFY_STREAMS],
     [LOREBOOK_CHATGPT_APP, CHATGPT_STREAMS],
   ] as const) {
     for (const [scope, body] of Object.entries(streams)) {
@@ -280,7 +296,7 @@ test("any one stream can be the only one with data", () => {
 test("a missing stream does not break the ones that use it", () => {
   const { "pdpp.spotify.top_tracks": _tracks, "pdpp.spotify.playlists": _playlists, ...rest } =
     SPOTIFY_STREAMS;
-  const snapshot = mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, rest);
+  const snapshot = mapLorebookSnapshot(SPOTIFY_ALL_STREAMS_APP, rest);
   assert.ok(snapshot.kind === "quick");
   assert.equal(snapshot.topTracks, null);
   assert.deepEqual(snapshot.topArtists, { names: ["Cleo", "Ada", "Bo"] });
@@ -290,8 +306,8 @@ test("a missing stream does not break the ones that use it", () => {
 test("empty streams and malformed bodies map to empty results", () => {
   for (const body of [stream("spotify", []), {}, null, "text", { records: "no" }, { records: [null, 3, {}] }]) {
     const spotify = mapLorebookSnapshot(
-      LOREBOOK_SPOTIFY_APP,
-      Object.fromEntries(LOREBOOK_SPOTIFY_APP.scopes.map((scope) => [scope, body])),
+      SPOTIFY_ALL_STREAMS_APP,
+      Object.fromEntries(PDPP_SPOTIFY_STREAM_SCOPES.map((scope) => [scope, body])),
     );
     assert.ok(spotify.kind === "quick");
     assert.equal(spotify.spotify?.followers, null);
