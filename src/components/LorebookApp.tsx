@@ -55,10 +55,10 @@ const CHAPTERS: Record<VanaRuntime["network"], Record<LorebookMode, Chapter>> = 
     quick: {
       eyebrow: "A quick read",
       title: "Your listening rhythm",
-      description: "See the artists, tracks and playlists you keep coming back to.",
-      source: "Spotify profile, library and listening",
+      description: "Start with your Spotify profile. A light touch, no account history required.",
+      source: "Spotify profile",
       promise: "Opens Vana in a new tab",
-      idle: "We’ll ask for your Spotify profile, playlists and their tracks, saved tracks, top artists and tracks, and what you played recently, in one request.",
+      idle: "We’ll ask for your Spotify profile—nothing more.",
       action: "Read my listening rhythm",
     },
     deep: {

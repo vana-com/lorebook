@@ -45,6 +45,7 @@ import {
   LOREBOOK_DESKTOP_FIXTURE_APP,
   LOREBOOK_QUICK_APP,
   LOREBOOK_SPOTIFY_APP,
+  PDPP_SPOTIFY_STREAM_SCOPES,
 } from "../src/lib/vana/constants";
 import {
   readPresentScopes,
@@ -1336,8 +1337,15 @@ test("each network asks for its own scope set, in one app definition per journey
 test("Moksha scopes are the SDK's own keys for every stream Vana collects", () => {
   // The connectors' `scopes`: vana-com/remote-scraping-service origin/main
   // 380b0a28, connectors/spotify/spotify.json and connectors/chatgpt/chatgpt.json.
+  // The Spotify request asks only for the profile, so it collects in seconds.
   assert.deepEqual(
     LOREBOOK_SPOTIFY_APP.scopes,
+    pdppGrantsToScopes([
+      { source_id: "https://registry.pdpp.dev/sources/spotify", streams: ["profile"] },
+    ]),
+  );
+  assert.deepEqual(
+    PDPP_SPOTIFY_STREAM_SCOPES,
     pdppGrantsToScopes([
       {
         source_id: "https://registry.pdpp.dev/sources/spotify",
@@ -1548,6 +1556,6 @@ test("a browser session can only redeem the exact Moksha scope set it asked for"
     );
   const bound = createRequestBinding({ ...base, app: LOREBOOK_SPOTIFY_APP }, privateKey);
   assert.deepEqual(parse(bound)?.scopes, LOREBOOK_SPOTIFY_APP.scopes);
-  const narrowed = { ...LOREBOOK_SPOTIFY_APP, scopes: LOREBOOK_SPOTIFY_APP.scopes.slice(0, 1) };
-  assert.equal(parse(createRequestBinding({ ...base, app: narrowed }, privateKey)), null);
+  const widened = { ...LOREBOOK_SPOTIFY_APP, scopes: [...PDPP_SPOTIFY_STREAM_SCOPES] };
+  assert.equal(parse(createRequestBinding({ ...base, app: widened }, privateKey)), null);
 });

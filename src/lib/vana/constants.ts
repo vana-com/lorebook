@@ -70,20 +70,30 @@ export const LOREBOOK_DEEP_APP: VanaAppDefinition = {
   mobileDelivery: true,
 };
 
-/** Moksha quick read: every Spotify stream Vana collects, in one request. */
+/**
+ * Every Spotify stream Vana collects. The portrait maps each one it is given;
+ * the Moksha request asks only for the profile (below).
+ */
+export const PDPP_SPOTIFY_STREAM_SCOPES = [
+  PDPP_SPOTIFY_PROFILE_SCOPE,
+  PDPP_SPOTIFY_PLAYLISTS_SCOPE,
+  PDPP_SPOTIFY_PLAYLIST_ITEMS_SCOPE,
+  PDPP_SPOTIFY_SAVED_TRACKS_SCOPE,
+  PDPP_SPOTIFY_RECENT_CONTEXTS_SCOPE,
+  PDPP_SPOTIFY_TOP_ARTISTS_SCOPE,
+  PDPP_SPOTIFY_TOP_TRACKS_SCOPE,
+] as const;
+
+/**
+ * Moksha quick read: the Spotify profile only. Collecting a large library
+ * (playlist tracks above all) took minutes on Vana's remote collector, too long
+ * for a demo, so the request stays on the one stream that collects in seconds.
+ */
 export const LOREBOOK_SPOTIFY_APP: VanaAppDefinition = {
   id: "lorebook-spotify",
   name: "Lorebook",
   source: "spotify",
-  scopes: [
-    PDPP_SPOTIFY_PROFILE_SCOPE,
-    PDPP_SPOTIFY_PLAYLISTS_SCOPE,
-    PDPP_SPOTIFY_PLAYLIST_ITEMS_SCOPE,
-    PDPP_SPOTIFY_SAVED_TRACKS_SCOPE,
-    PDPP_SPOTIFY_RECENT_CONTEXTS_SCOPE,
-    PDPP_SPOTIFY_TOP_ARTISTS_SCOPE,
-    PDPP_SPOTIFY_TOP_TRACKS_SCOPE,
-  ],
+  scopes: [PDPP_SPOTIFY_PROFILE_SCOPE],
 };
 
 /** Moksha deep cut: every ChatGPT stream Vana collects, in one request. */
