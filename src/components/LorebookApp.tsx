@@ -55,10 +55,10 @@ const CHAPTERS: Record<VanaRuntime["network"], Record<LorebookMode, Chapter>> = 
     quick: {
       eyebrow: "A quick read",
       title: "Your listening rhythm",
-      description: "Start with your Spotify profile. A light touch, no account history required.",
-      source: "Spotify profile",
+      description: "Start with the artists you play most. One small list, no library history.",
+      source: "Spotify top artists",
       promise: "Opens Vana in a new tab",
-      idle: "We’ll ask for your Spotify profile—nothing more.",
+      idle: "We’ll ask for your Spotify top artists—nothing more.",
       action: "Read my listening rhythm",
     },
     deep: {
@@ -459,7 +459,12 @@ function LoreResult({ data }: { data: LorebookSnapshot }) {
         {recentlyPlayed?.names.length
           ? <ResultList label="Played recently" items={recentlyPlayed.names} />
           : <ResultList label="Biggest playlists" items={playlists?.names} />}
-        <p className="result-voice">{topArtist && topArtist.tracks > 1 ? `You keep coming back to ${topArtist.name}: ${topArtist.tracks.toLocaleString()} saved tracks and counting.` : "A social listener: collecting people and being collected in return."}</p>
+        <ResultList label="Your sound" items={topArtists?.genres} />
+        <p className="result-voice">{topArtist && topArtist.tracks > 1
+          ? `You keep coming back to ${topArtist.name}: ${topArtist.tracks.toLocaleString()} saved tracks and counting.`
+          : topArtists?.names.length
+            ? `${topArtists.names[0]} leads your story${topArtists.genres.length ? `, written in ${topArtists.genres[0]}` : ""}.`
+            : "A social listener: collecting people and being collected in return."}</p>
       </article>
     );
   }

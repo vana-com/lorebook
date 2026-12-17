@@ -72,7 +72,7 @@ export const LOREBOOK_DEEP_APP: VanaAppDefinition = {
 
 /**
  * Every Spotify stream Vana collects. The portrait maps each one it is given;
- * the Moksha request asks only for the profile (below).
+ * the Moksha request asks only for the top artists (below).
  */
 export const PDPP_SPOTIFY_STREAM_SCOPES = [
   PDPP_SPOTIFY_PROFILE_SCOPE,
@@ -85,15 +85,16 @@ export const PDPP_SPOTIFY_STREAM_SCOPES = [
 ] as const;
 
 /**
- * Moksha quick read: the Spotify profile only. Collecting a large library
+ * Moksha quick read: the Spotify top artists only. Collecting a large library
  * (playlist tracks above all) took minutes on Vana's remote collector, too long
- * for a demo, so the request stays on the one stream that collects in seconds.
+ * for a demo. Top artists is a bounded ranking (at most 100 rows per time
+ * window), so it stays fast, and it says more about a person than the profile.
  */
 export const LOREBOOK_SPOTIFY_APP: VanaAppDefinition = {
   id: "lorebook-spotify",
   name: "Lorebook",
   source: "spotify",
-  scopes: [PDPP_SPOTIFY_PROFILE_SCOPE],
+  scopes: [PDPP_SPOTIFY_TOP_ARTISTS_SCOPE],
 };
 
 /** Moksha deep cut: every ChatGPT stream Vana collects, in one request. */

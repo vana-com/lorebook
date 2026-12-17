@@ -3,7 +3,7 @@ import { pdppRecords } from "@/lib/pdpp-records";
 
 type RecordValue = Record<string, unknown>;
 
-export type SpotifyTopArtists = { names: string[] };
+export type SpotifyTopArtists = { names: string[]; genres: string[] };
 export type SpotifyTopTracks = { tracks: { name: string; artist: string }[] };
 export type SpotifyRecentlyPlayed = {
   /** Playlists, albums and artists played lately, not single plays. */
@@ -22,12 +22,29 @@ export function mapSpotifyTopArtists(artists: unknown, tracks?: unknown): Spotif
   for (const row of pdppRecords(tracks) ?? []) {
     for (const name of artistNames(row)) topTracks.set(name, (topTracks.get(name) ?? 0) + 1);
   }
+  const ranked = byRanges(pdppRecords(artists) ?? []);
   return {
-    names: byRanges(pdppRecords(artists) ?? [])
+    names: [...ranked]
       .sort((a, b) => (topTracks.get(b.name) ?? 0) - (topTracks.get(a.name) ?? 0))
       .slice(0, 5)
       .map(({ name }) => name),
+    genres: topGenres(ranked.map(({ row }) => row)),
   };
+}
+
+/** The genres most of the top artists share, most common first, ties by name. */
+function topGenres(artists: RecordValue[]): string[] {
+  const counts = new Map<string, number>();
+  for (const artist of artists) {
+    const genres = Array.isArray(artist.genres) ? artist.genres : [];
+    for (const genre of new Set(genres.flatMap((value) => displayName(value) ?? []))) {
+      counts.set(genre, (counts.get(genre) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([genre]) => genre);
 }
 
 /** Maps `pdpp.spotify.top_tracks`. Tracks in both time ranges come first. */

@@ -62,10 +62,11 @@ const context = (uri: string, last_played_time: number) => ({
   last_played_track_uri: null,
 });
 
-const topArtist = (id: string, name: string, time_range: string) => ({
+const topArtist = (id: string, name: string, time_range: string, genres: unknown[] = []) => ({
   id,
   uri: `spotify:artist:${id}`,
   name,
+  genres,
   popularity: null,
   followers: null,
   time_range,
@@ -126,10 +127,10 @@ const SPOTIFY_STREAMS = {
     context("spotify:artist:a2", 1730000000000),
   ]),
   "pdpp.spotify.top_artists": stream("spotify", [
-    topArtist("a1", "Cleo", "short_term"),
-    topArtist("a1", "Cleo", "long_term"),
-    topArtist("a2", "Bo", "long_term"),
-    topArtist("a3", "Ada", "short_term"),
+    topArtist("a1", "Cleo", "short_term", ["indie folk", "chamber pop"]),
+    topArtist("a1", "Cleo", "long_term", ["indie folk", "chamber pop"]),
+    topArtist("a2", "Bo", "long_term", ["chamber pop", "chamber pop", 7]),
+    topArtist("a3", "Ada", "short_term", ["jazz"]),
   ]),
   "pdpp.spotify.top_tracks": stream("spotify", [
     topTrack("t2", "Newest", ["Bo"], "short_term"),
@@ -234,7 +235,8 @@ test("maps the full Spotify set into one portrait without private row fields", (
     playlists: { total: 3, names: ["Long one", "Short one", "Unknown size"] },
     playlistTracks: 1,
     // By top tracks: Bo has two, Ada one. Cleo has none, in either time range.
-    topArtists: { names: ["Bo", "Ada", "Cleo"] },
+    // Genres count each artist once, not each time range or duplicate tag.
+    topArtists: { names: ["Bo", "Ada", "Cleo"], genres: ["chamber pop", "indie folk", "jazz"] },
     topTracks: {
       tracks: [{ name: "Always", artist: "Bo" }, { name: "Newest", artist: "Bo" }],
     },
@@ -245,11 +247,16 @@ test("maps the full Spotify set into one portrait without private row fields", (
   assert.ok(!JSON.stringify(snapshot).includes("private"));
 });
 
-test("the Moksha Spotify request reads the profile and nothing else", () => {
-  const profile = "pdpp.spotify.profile";
-  const snapshot = mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, { [profile]: SPOTIFY_STREAMS[profile] });
+test("the Moksha Spotify request reads the top artists and nothing else", () => {
+  const artists = "pdpp.spotify.top_artists";
+  const snapshot = mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, { [artists]: SPOTIFY_STREAMS[artists] });
   assert.ok(snapshot.kind === "quick");
-  assert.equal(snapshot.spotify?.displayName, "Sam");
+  // No top tracks to rank by, so both time ranges come first, then by name.
+  assert.deepEqual(snapshot.topArtists, {
+    names: ["Cleo", "Ada", "Bo"],
+    genres: ["chamber pop", "indie folk", "jazz"],
+  });
+  assert.equal(snapshot.spotify, null);
   assert.equal(snapshot.playlists, null);
   assert.throws(
     () => mapLorebookSnapshot(LOREBOOK_SPOTIFY_APP, SPOTIFY_STREAMS),
@@ -299,7 +306,10 @@ test("a missing stream does not break the ones that use it", () => {
   const snapshot = mapLorebookSnapshot(SPOTIFY_ALL_STREAMS_APP, rest);
   assert.ok(snapshot.kind === "quick");
   assert.equal(snapshot.topTracks, null);
-  assert.deepEqual(snapshot.topArtists, { names: ["Cleo", "Ada", "Bo"] });
+  assert.deepEqual(snapshot.topArtists, {
+    names: ["Cleo", "Ada", "Bo"],
+    genres: ["chamber pop", "indie folk", "jazz"],
+  });
   assert.deepEqual(snapshot.recentlyPlayed, { total: 3, names: ["Bo"] });
 });
 
@@ -313,7 +323,7 @@ test("empty streams and malformed bodies map to empty results", () => {
     assert.equal(spotify.spotify?.followers, null);
     assert.deepEqual(spotify.savedTracks?.topArtists, []);
     assert.deepEqual(spotify.playlists?.names, []);
-    assert.deepEqual(spotify.topArtists, { names: [] });
+    assert.deepEqual(spotify.topArtists, { names: [], genres: [] });
     assert.deepEqual(spotify.topTracks, { tracks: [] });
     assert.deepEqual(spotify.recentlyPlayed?.names, []);
     const chatgpt = mapLorebookSnapshot(

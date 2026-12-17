@@ -1337,11 +1337,11 @@ test("each network asks for its own scope set, in one app definition per journey
 test("Moksha scopes are the SDK's own keys for every stream Vana collects", () => {
   // The connectors' `scopes`: vana-com/remote-scraping-service origin/main
   // 380b0a28, connectors/spotify/spotify.json and connectors/chatgpt/chatgpt.json.
-  // The Spotify request asks only for the profile, so it collects in seconds.
+  // The Spotify request asks only for the top artists, a bounded ranking, so it stays fast.
   assert.deepEqual(
     LOREBOOK_SPOTIFY_APP.scopes,
     pdppGrantsToScopes([
-      { source_id: "https://registry.pdpp.dev/sources/spotify", streams: ["profile"] },
+      { source_id: "https://registry.pdpp.dev/sources/spotify", streams: ["top_artists"] },
     ]),
   );
   assert.deepEqual(
