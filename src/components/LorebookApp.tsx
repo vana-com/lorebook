@@ -464,7 +464,9 @@ function LoreResult({ data }: { data: LorebookSnapshot }) {
           ? `You keep coming back to ${topArtist.name}: ${topArtist.tracks.toLocaleString()} saved tracks and counting.`
           : topArtists?.names.length
             ? `${topArtists.names[0]} leads your story${topArtists.genres.length ? `, written in ${topArtists.genres[0]}` : ""}.`
-            : "A social listener: collecting people and being collected in return."}</p>
+            : topArtists
+              ? "Spotify has not ranked your artists yet. Play a little more and come back."
+              : "A social listener: collecting people and being collected in return."}</p>
       </article>
     );
   }
